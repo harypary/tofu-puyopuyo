@@ -2,7 +2,9 @@
   python tools/asc_version.py state    読むだけ
   python tools/asc_version.py texts    版 1.1 を作り、名前・説明・住所・新機能（store/texts.py）、年齢の答え、審査メモ（連絡先は 1.0 の物が引きつがれる）
   python tools/asc_version.py shots    store/shots の画像
-  python tools/asc_version.py build N  ビルド番号 N を選ぶ"""
+  python tools/asc_version.py build N  ビルド番号 N を選ぶ
+  python tools/asc_version.py draft    審査の下書きを作って版を入れる（番号が出る → tools/asc_submit.js で課金5つを足す）
+  python tools/asc_version.py submit   審査へ出す（ユーザーの許可を取ってから）"""
 import hashlib, os, sys
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -26,7 +28,8 @@ def version(make=False):
     v = get(f'/v1/apps/{APP}/appStoreVersions?filter[versionString]={VER}')
     if v: return v[0]
     if not make: raise SystemExit('1.1 はまだ無い')
-    return call('POST', '/v1/appStoreVersions', {'data': {'type': 'appStoreVersions', 'attributes': {'platform': 'IOS', 'versionString': VER, 'releaseType': 'AFTER_APPROVAL', 'copyright': '2026 harypary'}, 'relationships': {'app': link('apps', APP)}}})['data']
+    old = get(f'/v1/apps/{APP}/appStoreVersions?limit=1')[0]['attributes']['copyright']  # 著作権の名前は 1.0 と同じ
+    return call('POST', '/v1/appStoreVersions', {'data': {'type': 'appStoreVersions', 'attributes': {'platform': 'IOS', 'versionString': VER, 'releaseType': 'AFTER_APPROVAL', 'copyright': old}, 'relationships': {'app': link('apps', APP)}}})['data']
 def info(): return next(i for i in get(f'/v1/apps/{APP}/appInfos') if i['attributes'].get('state', i['attributes'].get('appStoreState')) in OPEN)
 def locs(path): return {x['attributes']['locale']: x for x in get(path)}
 def put(kind, parent, have, l, at):
@@ -68,4 +71,14 @@ def state():
         print(l, '空', [k for k, w in x['attributes'].items() if not w])
         for s in get(f'/v1/appStoreVersionLocalizations/{x["id"]}/appScreenshotSets'): print('  ', s['attributes']['screenshotDisplayType'], [(q['attributes']['fileName'], (q['attributes'].get('assetDeliveryState') or {}).get('state')) for q in get(f'/v1/appScreenshotSets/{s["id"]}/appScreenshots')])
     g = get(f'/v1/appInfos/{info()["id"]}/ageRatingDeclaration')['attributes']; print('年齢の空き', [k for k, w in g.items() if w is None])
-if __name__ == '__main__': {'texts': texts, 'shots': shots, 'build': build, 'state': state}[sys.argv[1]]()
+def sub(): return next((x for x in get(f'/v1/reviewSubmissions?filter[app]={APP}&filter[platform]=IOS&limit=50') if x['attributes']['state'] == 'READY_FOR_REVIEW'), None)
+def items(i): return get(f'/v1/reviewSubmissions/{i}/items?limit=50')
+def draft():
+    v = version(); s = sub() or call('POST', '/v1/reviewSubmissions', {'data': {'type': 'reviewSubmissions', 'attributes': {'platform': 'IOS'}, 'relationships': {'app': link('apps', APP)}}})['data']
+    if not items(s['id']): call('POST', '/v1/reviewSubmissionItems', {'data': {'type': 'reviewSubmissionItems', 'relationships': {'reviewSubmission': link('reviewSubmissions', s['id']), 'appStoreVersion': link('appStoreVersions', v['id'])}}})
+    print('下書きの番号', s['id'], '中身', len(items(s['id'])))
+def submit():
+    s = sub(); n = len(items(s['id'])) if s else 0
+    if n != 6: raise SystemExit(f'中身が {n} 件（版1＋課金5＝6件のはず）。出さない')
+    print(patch('reviewSubmissions', s['id'], {'submitted': True})['data']['attributes']['state'])
+if __name__ == '__main__': {'texts': texts, 'shots': shots, 'build': build, 'state': state, 'draft': draft, 'submit': submit}[sys.argv[1]]()

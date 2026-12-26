@@ -28,6 +28,7 @@ public class GameManager : MonoBehaviour
     public bool CoinAdUsed { get; private set; }
     int paid; // つづきからの後は、増えた分だけ払う
     int continues; Tofu falling; float fallingT, emptyT; bool waiting;
+    bool resumed; // つづきから、まだ1個も落としていない（くずれ残りが遅れて落ちても終わりにしない）
 
     void Awake()
     {
@@ -43,7 +44,7 @@ public class GameManager : MonoBehaviour
 
     void Wipe()
     {
-        StopAllCoroutines(); falling = null; waiting = false; emptyT = 0;
+        StopAllCoroutines(); falling = null; waiting = resumed = false; emptyT = 0;
         spawner.Clear();
         foreach (var t in FindObjectsByType<Tofu>(FindObjectsInactive.Include, FindObjectsSortMode.None)) { t.gameObject.SetActive(false); Destroy(t.gameObject); }
         tower.Clear(); Score = 0; NewBest = false; continues = 0;
@@ -87,7 +88,7 @@ public class GameManager : MonoBehaviour
     }
 
     // ───── 積む ─────
-    public void OnReleased(Tofu t) { falling = t; fallingT = 0; t.id = InVersus ? Score : tower.Count; tower.Add(t); if (InVersus) Versus.Instance.OnDrop(); }
+    public void OnReleased(Tofu t) { resumed = false; falling = t; fallingT = 0; t.id = InVersus ? Score : tower.Count; tower.Add(t); if (InVersus) Versus.Instance.OnDrop(); }
     public void OnLanded(Tofu t, float hit)
     {
         if (State != GameState.Playing) return;
@@ -138,7 +139,7 @@ public class GameManager : MonoBehaviour
         tower.Remove(t); if (t == falling) falling = null;
         GameEffect.Instance.Splash(t.transform.position);
         t.gameObject.SetActive(false); Destroy(t.gameObject);
-        if (State != GameState.Playing || waiting) return;
+        if (State != GameState.Playing || waiting || resumed) return;
         SoundKit.Play(Sfx.Splat); GameEffect.Instance.Shake(.4f);
 #if (UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR
         if (SoundKit.On) Handheld.Vibrate();
@@ -165,7 +166,7 @@ public class GameManager : MonoBehaviour
     public void ContinueGame()
     {
         if (State != GameState.GameOver || !CanContinue || InVersus) return;
-        continues++; NewBest = false;
+        continues++; NewBest = false; resumed = true;
         for (int i = tower.Count - 1; i >= 0; i--) if (tower[i] == null || tower[i].transform.position.y < -2) { if (tower[i] != null) { tower[i].gameObject.SetActive(false); Destroy(tower[i].gameObject); } tower.RemoveAt(i); }
         falling = null; State = GameState.Playing; UIManager.Instance.UpdateUI(); Next();
         GameEffect.Instance.Snap(spawner.Y + GameConfig.CamAboveSpawn); // すぐに塔を見せる

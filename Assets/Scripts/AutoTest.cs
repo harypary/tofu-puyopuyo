@@ -178,7 +178,7 @@ public class AutoTest : MonoBehaviour
         G.ContinueGame(); yield return null; yield return null;
         var v = Camera.main.WorldToViewportPoint(new Vector3(0, G.TopY, 0)); Check(G.spawner.Y < 7 && v.y > .15f && v.y < .8f, "くずれた後は塔が見える高さへ y=" + G.spawner.Y.ToString("0.0") + " 画面=" + v.y.ToString("0.00")); yield return Shot("s0_lower");
         G.spawner.SetY(12); GameEffect.Instance.Follow(14); G.spawner.Clear(); yield return new WaitForSeconds(5.5f); Check(G.spawner.Y < 7, "遊んでいる間も下がる"); yield return Shot("s0_lower2");
-        Fell(0); yield return new WaitForSeconds(1.2f); G.ShowTitle(); PlayerPrefs.SetInt(GameManager.Prefix + "Coins", c);
+        G.ShowTitle(); PlayerPrefs.SetInt(GameManager.Prefix + "Coins", c);
     }
     /// <summary>お店とコインの確かめ（全背景を撮る）。 -shots -shop</summary>
     IEnumerator Shop()
@@ -194,7 +194,7 @@ public class AutoTest : MonoBehaviour
         Check(!Wallet.Buy(1) && Wallet.Coins == 0 && !Wallet.Has(1), "0枚では買えない");
         G.StartGame(); yield return null; Fell(12); Check(Wallet.Coins == 12 && G.CoinsGot == 12, "12個で12枚 " + Wallet.Coins);
         yield return new WaitForSeconds(2.2f); yield return Shot("s0_over");
-        G.ContinueGame(); yield return null; Fell(15); Check(Wallet.Coins == 15, "つづきは増えた分だけ " + Wallet.Coins);
+        G.ContinueGame(); yield return null; Fell(12); Check(G.State == GameState.Playing, "つづきの直後は、くずれ残りが落ちても終わらない"); yield return new WaitForSeconds(.8f); G.spawner.Release(); yield return null; Fell(15); Check(G.State == GameState.GameOver && Wallet.Coins == 15, "つづきは増えた分だけ " + Wallet.Coins);
         yield return new WaitForSeconds(1.2f); G.CoinBonus(); G.CoinBonus(); Check(Wallet.Coins == 35 && G.CoinsGot == 35, "広告は1回だけ・最低20枚 " + Wallet.Coins);
         G.StartGame(); yield return null; typeof(GameManager).GetProperty("Score").SetValue(G, 7); G.ReturnToTitle(); Check(Wallet.Coins == 42, "途中でやめても積んだ分 " + Wallet.Coins);
         yield return Lower();
