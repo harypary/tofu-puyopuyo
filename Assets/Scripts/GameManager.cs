@@ -1,218 +1,206 @@
+using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 public enum GameState { Title, Playing, GameOver }
 
+/// <summary>ルールは最初の版と同じ：積めたら1個、1つでも台から落ちたら終わり。</summary>
 public class GameManager : MonoBehaviour
 {
     public static GameManager Instance;
-
     public Spawner spawner;
-    public bool isEasyMode = true; // true=ノーマル(回転なし), false=ハード(回転あり)
+    public static string Prefix = ""; // ボットの記録を人の記録と分ける
+    public const int MaxContinues = 2;
 
-    private int score        = 0;
-    private int bestScore    = 0;
-    private int continueCount = 0;          // 広告リベンジ使用回数
-    public const int MaxContinues = 2;      // 1ゲームあたりの最大リベンジ回数
-    public bool CanContinue => continueCount < MaxContinues;
-    private GameState gameState = GameState.Title;
+    public GameState State { get; private set; } = GameState.Title;
+    public bool Paused { get; private set; }
+    public bool Hard { get; private set; }
+    public bool InVersus { get; private set; }
+    public int Score { get; private set; }
+    public bool NewBest { get; private set; }
+    public int BestScore => PlayerPrefs.GetInt(Prefix + "BestScore", 0);
+    public bool CanContinue => continues < MaxContinues;
+    public IReadOnlyList<Tofu> Tower => tower;
 
-    public GameState State     => gameState;
-    public int       Score     => score;
-    public int       BestScore => bestScore;
+    readonly List<Tofu> tower = new List<Tofu>();
+    /// <summary>この回でもらったコイン（広告の分も）</summary>
+    public int CoinsGot { get; private set; }
+    public bool CoinAdUsed { get; private set; }
+    int paid; // つづきからの後は、増えた分だけ払う
+    int continues; Tofu falling; float fallingT, emptyT; bool waiting;
 
     void Awake()
     {
         Instance = this;
-        Application.targetFrameRate = 60;
-        Screen.sleepTimeout = SleepTimeout.NeverSleep;
-        bestScore  = PlayerPrefs.GetInt("BestScore", 0);
-        isEasyMode = PlayerPrefs.GetInt("GameMode",  1) == 1; // 1=ノーマル
+        Application.targetFrameRate = 60; Screen.sleepTimeout = SleepTimeout.NeverSleep;
+        Hard = PlayerPrefs.GetInt("GameMode", 1) == 0;
+        Time.fixedDeltaTime = 1f / 60;
+        Physics.gravity = Vector3.down * 9.81f;
+        Physics.defaultSolverIterations = GameConfig.SolverIterations; Physics.defaultSolverVelocityIterations = GameConfig.SolverVelocityIterations;
+        Physics.defaultContactOffset = .006f; Physics.sleepThreshold = .003f;
     }
+    void Start() { ShowTitle(); }
 
-    void Start()
+    void Wipe()
     {
-        // 旧シーン設定の残骸（InitialTofu）を削除
-        var oldTofu = GameObject.Find("InitialTofu");
-        if (oldTofu != null) Destroy(oldTofu);
-
-        if (spawner != null) spawner.gameObject.SetActive(false);
-        SetState(GameState.Title);
+        StopAllCoroutines(); falling = null; waiting = false; emptyT = 0;
+        spawner.Clear();
+        foreach (var t in FindObjectsByType<Tofu>(FindObjectsInactive.Include, FindObjectsSortMode.None)) { t.gameObject.SetActive(false); Destroy(t.gameObject); }
+        tower.Clear(); Score = 0; NewBest = false; continues = 0;
+        Paused = false; Time.timeScale = 1; UIManager.Instance.ShowPause(false);
+        paid = 0; CoinsGot = 0; CoinAdUsed = false;
     }
-
-    public void SetState(GameState newState)
+    public void ShowTitle()
     {
-        gameState = newState;
-        UIManager.Instance?.UpdateUI();
+        if (State != GameState.Title) Wallet.TrialEnd();
+        Backdrop.Instance.Show(Wallet.Scene);
+        Versus.Instance?.Leave(); InVersus = false; Wipe(); State = GameState.Title;
+        float[] xs = { 0, .14f, -.12f, .1f, -.03f };
+        for (int i = 0; i < xs.Length; i++)
+        {
+            var t = Tofu.Create(new Vector3(xs[i], Backdrop.BoardTop + GameConfig.SizeY * (i + .5f), 0), false);
+            t.transform.rotation = Quaternion.Euler(0, xs[i] * 70, 0); t.gameObject.AddComponent<TitleTofu>().delay = i * .07f;
+        }
+        GameEffect.Instance.Snap(4.7f); Backdrop.Instance.SetTime(0, true); UIManager.Instance.UpdateUI();
     }
-
     public void StartGame()
     {
-        // スタミナ消費（0なら開始しない）
-        if (StaminaManager.Instance != null && !StaminaManager.Instance.UseStamina())
-        {
-            Debug.Log("[Game] スタミナ不足 — ゲーム開始できません");
-            return;
-        }
+        if (Prefix == "" && StaminaManager.Instance != null && !StaminaManager.Instance.UseStamina()) { UIManager.Instance.NeedStamina(); return; }
+        InVersus = false; Go(0);
+        PlayLog.Begin(Hard); spawner.Spawn();
+    }
+    void Go(int seed)
+    {
+        Wallet.TrialStart(); Backdrop.Instance.Show(Wallet.Scene);
+        Wipe(); State = GameState.Playing; spawner.Begin(seed);
+        GameEffect.Instance.Snap(GameConfig.SpawnHeight + GameConfig.CamAboveSpawn); Backdrop.Instance.SetTime(0, true); UIManager.Instance.UpdateUI();
+    }
+    public void ReturnToTitle() { if (State == GameState.Playing && !InVersus) { SaveBest(); Pay(); PlayLog.End("quit", this); } ShowTitle(); }
+    public void SetMode(bool hard) { Hard = hard; PlayerPrefs.SetInt("GameMode", hard ? 0 : 1); PlayerPrefs.Save(); UIManager.Instance.UpdateUI(); }
 
-        continueCount = 0;
-        score = 0;
-        UIManager.Instance?.UpdateScore(0);
-        ResetSpawnerAndCamera();
-        if (spawner != null)
-        {
-            spawner.gameObject.SetActive(true);
-            spawner.SpawnNewTofu(); // OnEnable に依存せず必ず呼ぶ
-        }
-        SetState(GameState.Playing);
+    /// <summary>「II」を押した時だけ止める。アプリの切りかえなどで勝手に止めない（ユーザーの指示）</summary>
+    public void SetPaused(bool p)
+    {
+        p = p && State == GameState.Playing;
+        if (!InVersus) { Paused = p; Time.timeScale = p ? 0 : 1; } // 対戦は時間を止めない
+        UIManager.Instance.ShowPause(p);
     }
 
-    public void OnTofuPlaced(Tofu tofu)
+    // ───── 積む ─────
+    public void OnReleased(Tofu t) { falling = t; fallingT = 0; t.id = InVersus ? Score : tower.Count; tower.Add(t); if (InVersus) Versus.Instance.OnDrop(); }
+    public void OnLanded(Tofu t, float hit)
     {
-        if (gameState != GameState.Playing || spawner == null) return;
-        score++;
-        UIManager.Instance?.UpdateScore(score);
+        if (State != GameState.Playing) return;
+        if (InVersus) Versus.Instance.OnLand(hit);
+        Shock(t, hit);
+    }
+    void Shock(Tofu t, float hit)
+    {
+        GameEffect.Instance.Land(t.transform.position - Vector3.up * GameConfig.SizeY * .5f, hit);
+        SoundKit.Play(Sfx.Land);
+        // 揺れが塔の上から下へ伝わる
+        foreach (var o in tower) if (o != null && o != t) { var d = o.transform.position - t.transform.position; float r = d.magnitude; if (r < 4) StartCoroutine(Ripple(o, r * .045f, hit * .30f * (1 - r / 4))); }
+    }
+    IEnumerator Ripple(Tofu o, float wait, float kick) { yield return new WaitForSeconds(wait); if (o != null) o.Jiggle(kick); }
 
-        // 積み上げた豆腐の最高点がスポーナーに近づいたら上昇させる
-        float stackTop = tofu.transform.position.y + 0.5f; // 豆腐の高さの半分を加算
-        float spawnY   = spawner.transform.position.y;
-        if (stackTop > spawnY - GameConfig.SpawnClearance)
-        {
-            float newSpawnY = stackTop + GameConfig.SpawnClearance;
-            spawner.MoveUp(newSpawnY);
-            GameEffect.Instance?.SetCameraTargetY(newSpawnY + GameConfig.CamAboveSpawn);
-        }
-
-        spawner.SpawnNewTofu();
+    public float TopY
+    {
+        get { float y = Backdrop.BoardTop; foreach (var t in tower) if (t != null && t.Landed) y = Mathf.Max(y, t.transform.position.y + GameConfig.SizeY * .5f); return y; }
+    }
+    public void OnPlaced(Tofu t)
+    {
+        if (State != GameState.Playing || t != falling) return;
+        falling = null; Score++;
+        PlayLog.Land(t.transform.position, this);
+        UIManager.Instance.Pop(t.transform.position, "+1"); UIManager.Instance.RefreshHud(true);
+        Backdrop.Instance.SetTime(Score, false);
+        if (InVersus) { waiting = true; Versus.Instance.Pass(); foreach (var o in tower) o.SetRemote(true); UIManager.Instance.TurnShow(false); return; }
+        Next();
+    }
+    void Next()
+    {
+        float top = TopY;
+        if (top > spawner.Y - GameConfig.SpawnClearance) { spawner.SetY(top + GameConfig.SpawnClearance); GameEffect.Instance.Follow(spawner.Y + GameConfig.CamAboveSpawn); }
+        spawner.Spawn();
+    }
+    void Update()
+    {
+        if (State != GameState.Playing || Paused || waiting) return;
+        // どこにも触れずに止まった時・豆腐が無くなった時の保険
+        if (falling != null && (fallingT += Time.deltaTime) > 9) OnPlaced(falling);
+        if (falling == null && spawner.Current == null) { if ((emptyT += Time.deltaTime) > 4) { emptyT = 0; Next(); } } else emptyT = 0;
     }
 
-    public void GameOver()
+    // ───── 落ちた ─────
+    public void OnFell(Tofu t)
     {
-        if (gameState != GameState.Playing) return;
-
-        if (score > bestScore)
-        {
-            bestScore = score;
-            PlayerPrefs.SetInt("BestScore", bestScore);
-        }
+        tower.Remove(t); if (t == falling) falling = null;
+        GameEffect.Instance.Splash(t.transform.position);
+        t.gameObject.SetActive(false); Destroy(t.gameObject);
+        if (State != GameState.Playing || waiting) return;
+        SoundKit.Play(Sfx.Splat); GameEffect.Instance.Shake(.4f);
+#if (UNITY_IOS || UNITY_ANDROID) && !UNITY_EDITOR
+        if (SoundKit.On) Handheld.Vibrate();
+#endif
+        if (InVersus) { waiting = true; Versus.Instance.Fell(); spawner.Clear(); return; }
+        State = GameState.GameOver; spawner.Clear(); SaveBest(); Pay(); PlayLog.End("over", this);
+        StartCoroutine(Over());
+    }
+    IEnumerator Over()
+    {
+        yield return new WaitForSeconds(.9f); // くずれる所を見せてから
+        SoundKit.Play(NewBest ? Sfx.Fanfare : Sfx.Over); UIManager.Instance.UpdateUI();
+    }
+    void Pay() { int n = Score - paid; paid = Score; CoinsGot += n; Wallet.Add(n); }
+    public int CoinAdGain => Mathf.Max(Wallet.AdBonusMin, Score);
+    /// <summary>結果の広告：もう一度同じだけもらえる（1回の遊びで1度だけ）</summary>
+    public void CoinBonus() { if (CoinAdUsed || State != GameState.GameOver) return; CoinAdUsed = true; int n = CoinAdGain; CoinsGot += n; Wallet.Add(n); }
+    void SaveBest()
+    {
+        if (Score > BestScore) { NewBest = true; PlayerPrefs.SetInt(Prefix + "BestScore", Score); }
         PlayerPrefs.Save();
-
-        if (spawner != null) spawner.gameObject.SetActive(false);
-        SetState(GameState.GameOver);
     }
-
-    /// <summary>タイトル画面のモードボタンから呼ぶ</summary>
-    public void SetMode(bool normalMode)
-    {
-        isEasyMode = normalMode;
-        PlayerPrefs.SetInt("GameMode", normalMode ? 1 : 0);
-        PlayerPrefs.Save();
-        UIManager.Instance?.RefreshModeButtons();
-    }
-
-    public void RetryGame()
-    {
-        SceneManager.LoadScene(SceneManager.GetActiveScene().name);
-    }
-
-    /// <summary>ゲームオーバー後に即リスタート（タイトルに戻らず直接プレイ再開）</summary>
-    public void QuickRestart()
-    {
-        // スタミナ消費（0なら開始しない）
-        if (StaminaManager.Instance != null && !StaminaManager.Instance.UseStamina())
-        {
-            Debug.Log("[Game] スタミナ不足 — リスタートできません");
-            return;
-        }
-
-        if (spawner != null) spawner.gameObject.SetActive(false);
-        // アクティブな豆腐のみ削除。FindGameObjectsWithTag はアクティブ限定のため
-        // 非アクティブ（DDOL テンプレート / スポーナー無効時の子）は返らず安全。
-        DestroyActiveTofus(minY: float.NegativeInfinity);
-        continueCount = 0;
-        score = 0;
-        UIManager.Instance?.UpdateScore(0);
-        ResetSpawnerAndCamera();
-        if (spawner != null)
-        {
-            spawner.gameObject.SetActive(true);
-            spawner.SpawnNewTofu(); // OnEnable に依存せず必ず呼ぶ
-        }
-        SetState(GameState.Playing);
-    }
-
-    /// <summary>広告を見た後に続きからプレイ（ゲームオーバー画面から）</summary>
+    /// <summary>広告を見て続きから：台に残っている豆腐はそのまま</summary>
     public void ContinueGame()
     {
-        if (gameState != GameState.GameOver) return;
-        continueCount++;
-
-        // 落下した豆腐（y < -2）のみ削除。テンプレートは非アクティブなので対象外。
-        DestroyActiveTofus(minY: float.NegativeInfinity, maxY: -2f);
-
-        if (spawner != null)
-        {
-            spawner.gameObject.SetActive(true);
-            spawner.SpawnNewTofu(); // OnEnable に依存せず必ず呼ぶ
-        }
-        SetState(GameState.Playing);
+        if (State != GameState.GameOver || !CanContinue || InVersus) return;
+        continues++; NewBest = false;
+        for (int i = tower.Count - 1; i >= 0; i--) if (tower[i] == null || tower[i].transform.position.y < -2) { if (tower[i] != null) { tower[i].gameObject.SetActive(false); Destroy(tower[i].gameObject); } tower.RemoveAt(i); }
+        falling = null; State = GameState.Playing; UIManager.Instance.UpdateUI(); Next();
     }
 
-    /// <summary>プレイ中にタイトルへ戻る</summary>
-    public void ReturnToTitle()
+    // ───── 対戦 ─────
+    public void StartVersus(int seed) { InVersus = true; Go(seed); waiting = true; }
+    /// <summary>自分の番：止めていた塔の物理を動かして、豆腐を出す</summary>
+    public void VersusTurn()
     {
-        if (spawner != null) spawner.gameObject.SetActive(false);
-        // 豆腐は spawner の子にしていないため SetActive(false) の影響を受けない。
-        // FindGameObjectsWithTag でアクティブ豆腐を全削除できる。
-        DestroyActiveTofus(minY: float.NegativeInfinity);
-        continueCount = 0;
-        score = 0;
-        ResetSpawnerAndCamera();
-        SetState(GameState.Title);
+        foreach (var t in tower) { t.MarkLanded(); t.SetRemote(false); }
+        waiting = false; falling = null; Next(); UIManager.Instance.TurnShow(true);
     }
-
-    /// <summary>
-    /// "Tofu" タグのアクティブな GameObject を削除する。
-    /// 豆腐は spawner の子にしていないので spawner の SetActive に関係なく常にアクティブ。
-    /// FindGameObjectsWithTag で確実に全豆腐を検出できる。
-    /// maxY を指定するとその Y 座標より低いものだけ削除（ContinueGame 用）。
-    /// </summary>
-    void DestroyActiveTofus(float minY = float.NegativeInfinity, float maxY = float.PositiveInfinity)
+    /// <summary>相手が1個積み終わった</summary>
+    public void VersusPlaced(int count)
     {
-        foreach (var go in GameObject.FindGameObjectsWithTag("Tofu"))
-        {
-            if (go.transform.position.y >= minY && go.transform.position.y <= maxY)
-            {
-                // SetActive(false) を先に呼ぶことで、Destroy() が遅延実行されるまでの間に
-                // Tofu.Update() が GameOver() を誤発動するのを同フレーム内で防ぐ
-                go.SetActive(false);
-                Destroy(go);
-            }
-        }
+        Score = count; foreach (var t in tower) t.MarkLanded();
+        if (tower.Count > 0) UIManager.Instance.Pop(tower[tower.Count - 1].transform.position, "+1");
+        UIManager.Instance.RefreshHud(true); Backdrop.Instance.SetTime(Score, false);
     }
-
-    /// <summary>
-    /// iOS でアプリがバックグラウンドから復帰したとき（ホームボタン → 再起動）に呼ばれる。
-    /// Playing 状態なのに豆腐がない場合は再スポーンして正常に戻す。
-    /// </summary>
-    void OnApplicationFocus(bool hasFocus)
+    public Tofu VersusRemote(int id, Vector3 at) { var t = Tofu.Create(at); t.id = id; t.SetRemote(true); tower.Add(t); return t; }
+    public void VersusLost(Tofu t) { tower.Remove(t); GameEffect.Instance.Splash(t.transform.position); SoundKit.Play(Sfx.Splat); GameEffect.Instance.Shake(.4f); t.gameObject.SetActive(false); Destroy(t.gameObject); }
+    public void VersusHeight(float y) { if (y > spawner.Y) spawner.SetY(y); GameEffect.Instance.Follow(y + GameConfig.CamAboveSpawn); }
+    public void VersusLanded(float hit)
     {
-        if (!hasFocus) return; // フォーカスを失った時は何もしない
-        if (gameState != GameState.Playing) return;
-        if (spawner == null) return;
-        if (!spawner.HasTofu)
-        {
-            Debug.Log("[GameManager] OnApplicationFocus: Playing 中に tofu なし → 再スポーン");
-            spawner.SpawnNewTofu();
-        }
+        if (tower.Count == 0) return; var t = tower[tower.Count - 1]; t.MarkLanded(); t.Jiggle(hit * .62f); Shock(t, hit);
     }
-
-    void ResetSpawnerAndCamera()
+    public void StopVersus()
     {
-        if (spawner != null)
-            spawner.transform.position = new Vector3(
-                spawner.transform.position.x, GameConfig.SpawnHeight,
-                spawner.transform.position.z);
-        GameEffect.Instance?.ResetCamera();
+        StopAllCoroutines(); falling = null; waiting = true; spawner.Clear(); State = GameState.GameOver; Pay();
+        SoundKit.Play(Versus.Instance.Result == 1 ? Sfx.Fanfare : Sfx.Over); UIManager.Instance.UpdateUI();
     }
+}
+
+/// <summary>題名の画面で、ときどきぷるんと揺れる</summary>
+public class TitleTofu : MonoBehaviour
+{
+    public float delay; float t;
+    void Update() { if ((t += Time.deltaTime) < 1.7f + delay) return; t = delay; GetComponent<Tofu>().Jiggle(4f, new Vector3(Random.Range(-1f, 1f), 0, 0)); }
 }

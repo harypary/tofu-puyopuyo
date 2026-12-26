@@ -1,688 +1,315 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.UI;
 using UnityEngine.EventSystems;
-#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
-#endif
+using UnityEngine.UI;
 
-public class UIManager : MonoBehaviour
+/// <summary>画面。基準は 390×844、安全な範囲の中に置く。</summary>
+public partial class UIManager : MonoBehaviour
 {
     public static UIManager Instance;
+    static Color C(int h) => new Color(((h >> 16) & 255) / 255f, ((h >> 8) & 255) / 255f, (h & 255) / 255f);
+    static readonly Color Red = C(0xFF4D5A), Green = C(0x35C46A), Blue = C(0x3E9BFF), Yellow = C(0xFFC928), Cream = C(0xFFE9B8), Orange = C(0xFF9130), Purple = C(0x9A62E8), Gray = C(0xB9A9A0);
 
-    // ===== カラーパレット =====
-    // タイトル背景: クリーム
-    static readonly Color ColBg        = new Color(0.95f, 0.93f, 0.88f, 1f);
-    // カード: 温かみのある白
-    static readonly Color ColCard      = new Color(1.00f, 0.98f, 0.94f, 0.97f);
-    // カード枠
-    static readonly Color ColCardBorder= new Color(0.88f, 0.80f, 0.70f, 1f);
-    // 朱色
-    static readonly Color ColAccent    = new Color(0.85f, 0.25f, 0.12f, 1f);
-    static readonly Color ColAccentDk  = new Color(0.65f, 0.15f, 0.05f, 1f);
-    static readonly Color ColTextDark  = new Color(0.18f, 0.14f, 0.11f, 1f);
-    static readonly Color ColTextMid   = new Color(0.50f, 0.42f, 0.36f, 1f);
-    static readonly Color ColTextLight = Color.white;
-    static readonly Color ColOverlay   = new Color(0f, 0f, 0f, 0.58f);
-    static readonly Color ColGold      = new Color(0.92f, 0.72f, 0.08f, 1f);
-    // スタミナ（タイトルのクリームに馴染む温かみ系）
-    static readonly Color ColStCard    = new Color(0.99f, 0.96f, 0.90f, 0.98f);
-    static readonly Color ColStBorder  = new Color(0.85f, 0.75f, 0.62f, 1f);
-    static readonly Color ColHrtFull   = new Color(0.88f, 0.22f, 0.32f, 1f);  // 温かみ赤
-    static readonly Color ColHrtEmpty  = new Color(0.80f, 0.73f, 0.65f, 1f);  // 温かみグレージュ
-    static readonly Color ColTimer     = new Color(0.58f, 0.48f, 0.38f, 1f);  // 温かみ茶
-    static readonly Color ColAdBtn     = new Color(0.75f, 0.55f, 0.18f, 1f);  // くすみゴールド
-    static readonly Color ColAdBtnDk   = new Color(0.55f, 0.38f, 0.08f, 1f);
-    // モードボタン
-    static readonly Color ColModeOn    = new Color(0.85f, 0.25f, 0.12f, 1f);   // 選択中=朱
-    static readonly Color ColModeOff   = new Color(0.82f, 0.76f, 0.68f, 0.45f); // 未選択=薄いベージュ
-
-    // ===== 参照 =====
-    Canvas canvas;
-
-    // タイトル
-    GameObject titlePanel;
-    Text[]  heartTexts;
-    Text    staminaTimerText;
-    Text    staminaCountText;
-    Button  modeNormalBtn;
-    Button  modeHardBtn;
-    Image   modeNormalImg;
-    Image   modeHardImg;
-    Text    modeNormalTxt;
-    Text    modeHardTxt;
-
-    // タイトル（動的更新）
-    Text    titleBestText;
-
-    // HUD
-    GameObject hudPanel;
-    Text    scoreValueText;
-    Text    modeBadgeText;
-
-    // ゲームオーバー
-    GameObject gameOverPanel;
-    Text    goScoreText;
-    Text    goBestText;
-    Button  goAdBtn;
-    Button  goRetryBtn;
-    Text    goRetryText;
-    Image   goRetryImg;
-
-    // ===== Lifecycle =====
+    static GameManager G => GameManager.Instance;
+    Font font; Canvas canvas; CanvasScaler scaler; RectTransform root, fx;
+    GameObject title, hud, over, pause, stamina;
+    Text score, dan, staTimer, overRetry;
+    RectTransform danRt, scoreRt; Image[] beans;
+    Rect lastSafe; Vector2 lastSize;
+    GameObject hint; Text hintText;
 
     void Awake()
     {
         Instance = this;
-        EnsureEventSystem();
-        BuildCanvas();
-        BuildTitlePanel();
-        BuildHUDPanel();
-        BuildGameOverPanel();
+        font = Resources.Load<Font>("Fonts/TofuFont"); if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        if (FindFirstObjectByType<EventSystem>() == null) { var e = new GameObject("EventSystem"); e.AddComponent<EventSystem>(); e.AddComponent<InputSystemUIInputModule>(); }
+        Build(); ListenStore();
+    }
+
+    void Build()
+    {
+        if (canvas != null) { canvas.gameObject.SetActive(false); Destroy(canvas.gameObject); }
+        hint = null;
+        var go = new GameObject("Canvas"); go.transform.SetParent(transform);
+        canvas = go.AddComponent<Canvas>(); canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 10;
+        scaler = go.AddComponent<CanvasScaler>(); scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize; scaler.referenceResolution = new Vector2(390, 844);
+        go.AddComponent<GraphicRaycaster>();
+        // 画面全体を押す所（ボタンより奥）
+        var tap = Rect("Tap", go.transform); Full(tap); var ti = tap.gameObject.AddComponent<Image>(); ti.color = Color.clear;
+        tap.gameObject.AddComponent<TapArea>();
+        fx = Rect("Fx", go.transform); Full(fx);
+        root = Rect("Safe", go.transform); Full(root);
+        BuildHud(); BuildTitle(); BuildOver(); BuildPause(); BuildShop(); BuildStamina(); BuildVersus(); BuildStore();
+        Fit(); UpdateUI();
+    }
+    void Fit()
+    {
+        lastSafe = Screen.safeArea; lastSize = new Vector2(Screen.width, Screen.height);
+        if (Screen.width <= 0) return;
+        scaler.matchWidthOrHeight = Screen.width / (float)Screen.height > 390f / 844f ? 1 : 0;
+        root.anchorMin = new Vector2(lastSafe.xMin / Screen.width, lastSafe.yMin / Screen.height);
+        root.anchorMax = new Vector2(lastSafe.xMax / Screen.width, lastSafe.yMax / Screen.height);
+    }
+
+    // ───── 題名 ─────
+    void BuildTitle()
+    {
+        title = Page("Title", root, false);
+        var t = title.transform;
+        Btn(t, Lang.T("English", "日本語"), 15, Blue, new Vector2(0, 1), new Vector2(66, -40), new Vector2(104, 48), () => { Lang.Toggle(); Build(); });
+        soundT = Btn(t, "", 15, Purple, new Vector2(1, 1), new Vector2(-66, -40), new Vector2(104, 48), () => { SoundKit.Toggle(); SoundLabel(); });
+        // 題名は1文字ずつはずませる
+        string s = Lang.T("おとうふつみつみ", "TOFU STACK"); int size = Lang.Japanese ? 44 : 46;
+        float w = 0; var ch = new List<Text>();
+        foreach (char c in s) { var x = Label(t, c.ToString(), size, Color.white, 5); ch.Add(x); w += c == ' ' ? 14 : x.preferredWidth; }
+        float px = -w / 2, k = Mathf.Min(1, 362 / w);
+        for (int i = 0; i < ch.Count; i++)
+        {
+            float cw = s[i] == ' ' ? 14 : ch[i].preferredWidth;
+            Place(ch[i].rectTransform, new Vector2(.5f, 1), new Vector2((px + cw / 2) * k, -132), new Vector2(70, 70)); ch[i].rectTransform.localScale = Vector3.one * k; px += cw;
+            ch[i].color = new[] { Color.white, C(0xFFE45C) }[i % 2];
+            ch[i].gameObject.AddComponent<Bob>().delay = i * .12f;
+        }
+
+        bestT = Label(t, "", 18, C(0xFFE45C), 3); Place(bestT.rectTransform, new Vector2(.5f, 0), new Vector2(0, 312), new Vector2(360, 28));
+        normalB = Btn(t, Lang.T("ノーマル", "Normal"), 17, Green, new Vector2(.5f, 0), new Vector2(-67, 268), new Vector2(128, 50), () => { G.SetMode(false); SoundKit.Play(Sfx.Tap); });
+        hardB = Btn(t, Lang.T("ハード", "Hard"), 17, Red, new Vector2(.5f, 0), new Vector2(67, 268), new Vector2(128, 50), () => { G.SetMode(true); SoundKit.Play(Sfx.Tap); });
+        var p = Btn(t, Lang.T("あそぶ", "PLAY"), 34, Orange, new Vector2(.5f, 0), new Vector2(0, 198), new Vector2(262, 82), () => G.StartGame());
+        Btn(t, Lang.T("友達と対戦", "VS FRIEND"), 21, Red, new Vector2(.5f, 0), new Vector2(0, 121), new Vector2(262, 62), () => OpenRoom());
+        p.gameObject.AddComponent<Bob>().scale = .035f;
+        // まめ（遊べる回数）
+        var bar = Img(t, ToonArt.Panel(Cream), new Vector2(.5f, 0), new Vector2(-55, 48), new Vector2(248, 60));
+        var sb = Btn(t, Lang.T("背景", "Scenes"), 18, Purple, new Vector2(.5f, 0), new Vector2(128, 48), new Vector2(106, 62), OpenShop);
+        var sd = Img(sb.transform, ToonArt.Disc(), new Vector2(1, 1), new Vector2(-8, -8), new Vector2(22, 22)); sd.color = Red; sd.raycastTarget = false; shopDot = sd.gameObject;
+        bar.gameObject.AddComponent<Button>().onClick.AddListener(() => { if (!Store.NoAds && !StaminaManager.Instance.IsFull) { SoundKit.Play(Sfx.Tap); stamina.SetActive(true); } });
+        beans = new Image[StaminaManager.MaxStamina];
+        for (int i = 0; i < beans.Length; i++)
+        {
+            var bk = Img(bar.transform, ToonArt.Leaf(), new Vector2(0, .5f), new Vector2(30 + i * 28, 0), new Vector2(36, 36)); bk.color = ToonArt.Ink; bk.transform.localRotation = Quaternion.Euler(0, 0, -20);
+            beans[i] = Img(bk.transform, ToonArt.Leaf(), new Vector2(.5f, .5f), Vector2.zero, new Vector2(27, 27));
+        }
+        staTimer = Label(bar.transform, "", 15, ToonArt.Ink, 0); Place(staTimer.rectTransform, new Vector2(1, .5f), new Vector2(-46, 0), new Vector2(80, 40));
+    }
+    Button soundT, soundP, normalB, hardB; Text bestT, pauseT;
+    void SoundLabel()
+    {
+        string s = SoundKit.On ? Lang.T("音 ON", "Sound ON") : Lang.T("音 OFF", "Sound OFF");
+        soundT.GetComponentInChildren<Text>().text = s; soundP.GetComponentInChildren<Text>().text = s;
+    }
+
+    // ───── 遊び中 ─────
+    void BuildHud()
+    {
+        hud = Page("Hud", root, false); var t = hud.transform;
+        score = Label(t, "0", 64, Color.white, 6); scoreRt = score.rectTransform; Place(scoreRt, new Vector2(.5f, 1), new Vector2(0, -52), new Vector2(230, 60));
+        dan = Label(t, "", 21, C(0xFFE45C), 3); danRt = dan.rectTransform; Place(danRt, new Vector2(.5f, 1), new Vector2(0, -102), new Vector2(200, 30));
+        Btn(t, "II", 20, Yellow, new Vector2(1, 1), new Vector2(-36, -40), new Vector2(54, 54), () => { SoundKit.Play(Sfx.Tap); G.SetPaused(true); });
+    }
+    public void RefreshHud(bool punch)
+    {
+        score.text = G.Score.ToString();
+        dan.text = G.InVersus ? Lang.T("落としたら負け", "Don't drop it!") : Lang.T("ベスト ", "Best ") + Mathf.Max(G.BestScore, G.Score);
+        if (punch) StartCoroutine(Punch(scoreRt, .3f));
+    }
+
+    // ───── 終わり ─────
+    Text oScore, oNew, oCoin; Button oAd, oCoinAd;
+    void BuildOver()
+    {
+        over = Page("Over", root, true); var t = over.transform;
+        var c = Img(t, ToonArt.Panel(Cream), new Vector2(.5f, .5f), new Vector2(0, -6), new Vector2(334, 524)).transform;
+        Img(c, ToonArt.Icon(), new Vector2(.5f, 1), new Vector2(0, 6), new Vector2(122, 78));
+        oNew = Label(c, "", 21, Red, 0); Place(oNew.rectTransform, new Vector2(.5f, 1), new Vector2(0, -66), new Vector2(300, 30));
+        oScore = Label(c, "", 60, C(0xFF7A2E), 5); Place(oScore.rectTransform, new Vector2(.5f, 1), new Vector2(0, -122), new Vector2(300, 64));
+        oAd = Btn(c, Ad("つづきから", "Continue"), 18, Yellow, new Vector2(.5f, 0), new Vector2(0, 278), new Vector2(276, 60), () => AdManager.Instance.Show(AdSpot.Continue, G.ContinueGame));
+        oCoinAd = Btn(c, "", 18, Green, new Vector2(.5f, 0), new Vector2(0, 208), new Vector2(276, 60), () => AdManager.Instance.Show(AdSpot.Coin, () => { G.CoinBonus(); SoundKit.Play(Sfx.Fanfare); CoinFly(oCoin.transform.position); oCoin.text = "+" + G.CoinsGot; }));
+        var ci = Img(c, ToonArt.Coin(), new Vector2(.5f, 1), new Vector2(-34, -180), new Vector2(34, 34)); ci.raycastTarget = false;
+        oCoin = Label(c, "", 24, ToonArt.Ink, 0, TextAnchor.MiddleLeft); Place(oCoin.rectTransform, new Vector2(.5f, 1), new Vector2(38, -180), new Vector2(100, 36));
+        var r = Btn(c, Lang.T("もう一回", "RETRY"), 25, Orange, new Vector2(.5f, 0), new Vector2(0, 134), new Vector2(276, 74), () => { if (!Store.NoAds && StaminaManager.Instance.Current <= 0) NeedStamina(); else AdManager.Instance.Between(G.StartGame); });
+        Btn(c, Lang.T("タイトルへ", "Title"), 17, Gray, new Vector2(.5f, 0), new Vector2(0, 60), new Vector2(180, 54), () => { SoundKit.Play(Sfx.Tap); AdManager.Instance.Between(G.ReturnToTitle); });
+    }
+
+    // ───── 一時停止（自分で押した時だけ） ─────
+    void BuildPause()
+    {
+        pause = Page("Pause", root, true);
+        var c = Img(pause.transform, ToonArt.Panel(Cream), new Vector2(.5f, .5f), Vector2.zero, new Vector2(300, 330)).transform;
+        pauseT = Label(c, "", 25, ToonArt.Ink, 0); Place(pauseT.rectTransform, new Vector2(.5f, 1), new Vector2(0, -44), new Vector2(280, 40));
+        Btn(c, Lang.T("つづける", "RESUME"), 23, Orange, new Vector2(.5f, 0), new Vector2(0, 212), new Vector2(240, 72), () => { SoundKit.Play(Sfx.Tap); G.SetPaused(false); });
+        soundP = Btn(c, "", 17, Purple, new Vector2(.5f, 0), new Vector2(0, 136), new Vector2(240, 58), () => { SoundKit.Toggle(); SoundLabel(); });
+        Btn(c, Lang.T("タイトルへ", "Title"), 17, Gray, new Vector2(.5f, 0), new Vector2(0, 66), new Vector2(240, 58), () => { SoundKit.Play(Sfx.Tap); G.ReturnToTitle(); });
+    }
+    public void ShowPause(bool on) { if (pause == null) return; pause.SetActive(on); pauseT.text = G != null && G.InVersus ? Lang.T("試合は続いています", "Match still running") : Lang.T("ひとやすみ", "PAUSED"); }
+
+    // ───── まめ不足 ─────
+    void BuildStamina()
+    {
+        stamina = Page("Stamina", root, true); var t = stamina.transform;
+        var c = Img(t, ToonArt.Panel(Cream), new Vector2(.5f, .5f), Vector2.zero, new Vector2(320, 270)).transform;
+        var h = Label(c, Lang.T("まめを ふやす", "Refill beans"), 25, ToonArt.Ink, 0); Place(h.rectTransform, new Vector2(.5f, 1), new Vector2(0, -44), new Vector2(300, 40));
+        var n = Label(c, Lang.T("1回あそぶのに 1つ使います", "Each game uses one bean"), 15, ToonArt.Ink, 0); Place(n.rectTransform, new Vector2(.5f, 1), new Vector2(0, -82), new Vector2(300, 28));
+        staAd = Btn(c, Ad("満タンに", "Refill all"), 18, Yellow, new Vector2(.5f, 0), new Vector2(0, 130), new Vector2(272, 66), () =>
+        {
+            AdManager.Instance.Show(AdSpot.Stamina, () => { StaminaManager.Instance.RecoverFull(); stamina.SetActive(false); SoundKit.Play(Sfx.Fanfare); });
+        });
+        Btn(c, Lang.T("とじる", "Close"), 17, Gray, new Vector2(.5f, 0), new Vector2(0, 58), new Vector2(170, 54), () => { SoundKit.Play(Sfx.Tap); stamina.SetActive(false); });
+    }
+    Button staAd;
+    public void NeedStamina() { stamina.SetActive(true); SoundKit.Play(Sfx.Tap); }
+    public void UpdateStamina()
+    {
+        if (beans == null || StaminaManager.Instance == null) return;
+        for (int i = 0; i < beans.Length; i++) if (beans[i] != null) beans[i].color = Store.NoAds || i < StaminaManager.Instance.Current ? C(0x6FD63C) : C(0xCDB896);
+    }
+
+    // ───── 切りかえ ─────
+    public void UpdateUI()
+    {
+        if (title == null || G == null) return;
+        title.SetActive(G.State == GameState.Title); hud.SetActive(G.State == GameState.Playing); over.SetActive(G.State == GameState.GameOver && !G.InVersus);
+        pause.SetActive(G.Paused); shop.SetActive(false); storeP.SetActive(false); daily.SetActive(G.State == GameState.Title && G.BestScore > 0 && Wallet.DailyReady); shopDot.SetActive(Wallet.CanBuyAny); stamina.SetActive(false);
+        SoundLabel(); UpdateStamina(); RefreshVersus();
+        if (G.State == GameState.Title)
+        {
+            bestT.text = G.BestScore > 0 ? Lang.T("ベスト " + G.BestScore + "個", "Best " + G.BestScore) : "";
+            ((Image)normalB.targetGraphic).color = G.Hard ? new Color(.62f, .62f, .62f) : Color.white; ((Image)hardB.targetGraphic).color = G.Hard ? Color.white : new Color(.62f, .62f, .62f);
+        }
+        if (G.State == GameState.Playing) { if (hint != null) Destroy(hint); RefreshHud(false); }
+        if (G.State == GameState.GameOver && !G.InVersus)
+        {
+            oNew.text = G.NewBest ? Lang.T("新記録！", "NEW BEST!") : Lang.T("ベスト ", "Best ") + G.BestScore;
+            oScore.text = G.Score + Lang.T("個", "");
+            oCoin.text = "+" + G.CoinsGot; oCoinAd.GetComponentInChildren<Text>().text = Ad("コイン+" + G.CoinAdGain, "+" + G.CoinAdGain + " coins");
+            if (over.activeInHierarchy) { TickCoins(); CoinFly(oCoin.transform.position); }
+            StartCoroutine(Punch((RectTransform)over.transform, .06f));
+        }
     }
 
     void Update()
     {
-        if (staminaTimerText == null || StaminaManager.Instance == null) return;
-        if (!StaminaManager.Instance.IsFull)
+        if (lastSafe != Screen.safeArea || lastSize.x != Screen.width || lastSize.y != Screen.height) Fit();
+        if (G == null) return;
+        TickVersus(); TickCoins(); staAd.interactable = AdManager.Instance.Ready(AdSpot.Stamina);
+        if (G.State == GameState.Playing)
         {
-            float s = StaminaManager.Instance.SecondsUntilNextRecovery;
-            staminaTimerText.text = string.Format("{0:00}:{1:00} で 1 個回復",
-                Mathf.FloorToInt(s / 60f), Mathf.FloorToInt(s % 60f));
+            if (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame) G.spawner.Release();
+            if (G.Score > 0 && hint != null) { Destroy(hint); hint = null; }
+            if (!G.InVersus && G.BestScore == 0 && G.Score == 0 && hint == null && G.spawner.Current != null) Hint(Lang.T("画面をタップして 豆腐を積もう！\n影の場所に落ちるよ", "Tap to drop the tofu!\nIt lands on its shadow"));
         }
-        else
+        var s = StaminaManager.Instance;
+        if (s != null && staTimer != null)
         {
-            staminaTimerText.text = "スタミナ満タン！";
+            int q = Mathf.CeilToInt(s.SecondsUntilNextRecovery);
+            staTimer.text = Store.NoAds ? Lang.T("ずっと", "FREE") : s.IsFull ? Lang.T("満タン", "FULL") : (q / 60) + ":" + (q % 60).ToString("00");
         }
-        if (staminaCountText != null)
-            staminaCountText.text = StaminaManager.Instance.Current + " / " + StaminaManager.MaxStamina;
     }
 
-    void EnsureEventSystem()
+    // ───── 教える（最初の1回だけ） ─────
+    void Hint(string text)
     {
-        if (FindFirstObjectByType<EventSystem>() != null) return;
-        var esGo = new GameObject("EventSystem");
-        esGo.AddComponent<EventSystem>();
-#if ENABLE_INPUT_SYSTEM
-        esGo.AddComponent<InputSystemUIInputModule>();
-#else
-        esGo.AddComponent<StandaloneInputModule>();
-#endif
+        if (hint != null) Destroy(hint);
+        var b = Img(hud.transform, ToonArt.Panel(C(0xFFF7DE)), new Vector2(.5f, 0), new Vector2(0, 90), new Vector2(290, 80)); b.raycastTarget = false; hint = b.gameObject;
+        hintText = Label(b.transform, text, 15, ToonArt.Ink, 0); hintText.horizontalOverflow = HorizontalWrapMode.Wrap; Full(hintText.rectTransform);
+        hintText.rectTransform.offsetMin = new Vector2(16, 6); hintText.rectTransform.offsetMax = new Vector2(-16, -6);
+        StartCoroutine(Punch((RectTransform)hint.transform, .15f));
     }
-
-    // ===== Public API =====
-
-    public void UpdateUI()
+    // ───── 文字の演出 ─────
+    public void Pop(Vector3 world, string s)
     {
-        var state = GameManager.Instance?.State ?? GameState.Title;
-        titlePanel.SetActive(state   == GameState.Title);
-        hudPanel.SetActive(state     == GameState.Playing);
-        gameOverPanel.SetActive(state == GameState.GameOver);
-
-        if (state == GameState.Title && titleBestText != null)
+        var l = Label(fx, s, 32, C(0xFFE45C), 4);
+        RectTransformUtility.ScreenPointToLocalPointInRectangle(fx, Camera.main.WorldToScreenPoint(world), null, out var p);
+        Place(l.rectTransform, new Vector2(.5f, .5f), p + new Vector2(0, 40), new Vector2(300, 50));
+        StartCoroutine(PopRun(l, .9f));
+    }
+    IEnumerator PopRun(Text l, float life)
+    {
+        var rt = l.rectTransform; var p = rt.anchoredPosition; var g = l.gameObject.AddComponent<CanvasGroup>(); g.blocksRaycasts = false;
+        for (float t = 0; t < 1; t += Time.deltaTime / life)
         {
-            int bsc = GameManager.Instance?.BestScore ?? PlayerPrefs.GetInt("BestScore", 0);
-            titleBestText.text = "ベストスコア  " + bsc + " 個";
+            if (l == null) yield break;
+            rt.anchoredPosition = p + new Vector2(0, 46 * (1 - (1 - t) * (1 - t)));
+            rt.localScale = Vector3.one * (t < .16f ? Mathf.Lerp(.3f, 1.25f, t / .16f) : Mathf.Lerp(1.25f, 1, (t - .16f) / .12f)); g.alpha = Mathf.Clamp01((1 - t) * 3.5f);
+            yield return null;
         }
-
-        if (state == GameState.GameOver)
-        {
-            int sc  = GameManager.Instance?.Score     ?? 0;
-            int bsc = GameManager.Instance?.BestScore  ?? 0;
-            if (goScoreText != null) goScoreText.text = sc  + " 個";
-            if (goBestText  != null) goBestText.text  = "ベスト  " + bsc + " 個";
-            // リベンジ広告ボタン：残り回数がある場合のみ表示（最大 GameManager.MaxContinues 回）
-            bool canContinue = GameManager.Instance?.CanContinue ?? true;
-            if (goAdBtn != null) goAdBtn.gameObject.SetActive(canContinue);
-
-            // スタミナに応じてリトライボタンの表示を切り替え
-            bool hasStamina = StaminaManager.Instance == null || StaminaManager.Instance.Current > 0;
-            if (goRetryText != null)
-                goRetryText.text = hasStamina ? "もう一回" : "スタミナ不足";
-            if (goRetryImg != null)
-            {
-                Color retryCol = hasStamina ? ColAccent : new Color(0.60f, 0.55f, 0.50f, 1f);
-                goRetryImg.color = retryCol;
-                if (goRetryBtn != null)
-                {
-                    var cb = goRetryBtn.colors;
-                    cb.normalColor      = retryCol;
-                    cb.highlightedColor = Color.Lerp(retryCol, Color.white, 0.15f);
-                    cb.selectedColor    = retryCol;
-                    goRetryBtn.colors   = cb;
-                }
-            }
-        }
-
-        RefreshModeButtons();
+        if (l != null) Destroy(l.gameObject);
+    }
+    IEnumerator Punch(RectTransform r, float a)
+    {
+        for (float t = 0; t < 1; t += Time.unscaledDeltaTime / .28f) { if (r == null) yield break; r.localScale = Vector3.one * (1 + a * Mathf.Sin(t * Mathf.PI) * (1 - t * .5f)); yield return null; }
+        if (r != null) r.localScale = Vector3.one;
     }
 
-    public void UpdateScore(int score)
+    // ───── 部品 ─────
+    static RectTransform Rect(string n, Transform p) { var g = new GameObject(n); g.transform.SetParent(p, false); return g.AddComponent<RectTransform>(); }
+    static void Full(RectTransform r) { r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = r.offsetMax = Vector2.zero; }
+    static void Place(RectTransform r, Vector2 anchor, Vector2 pos, Vector2 size) { r.anchorMin = r.anchorMax = anchor; r.pivot = new Vector2(.5f, .5f); r.sizeDelta = size; r.anchoredPosition = pos; }
+    GameObject Page(string n, Transform p, bool dim)
     {
-        if (scoreValueText != null) scoreValueText.text = score.ToString();
+        var r = Rect(n, p); Full(r);
+        if (dim) { var d = Rect("Dim", r); Full(d); d.offsetMin = Vector2.one * -400; d.offsetMax = Vector2.one * 400; d.gameObject.AddComponent<Image>().color = new Color(.16f, .06f, .12f, .55f); }
+        r.gameObject.SetActive(false); return r.gameObject;
     }
-
-    public void UpdateStamina()
+    static Image Img(Transform p, Sprite s, Vector2 anchor, Vector2 pos, Vector2 size)
     {
-        if (heartTexts == null || StaminaManager.Instance == null) return;
-        int cur = StaminaManager.Instance.Current;
-        for (int i = 0; i < heartTexts.Length; i++)
-            if (heartTexts[i] != null)
-                heartTexts[i].color = i < cur ? ColHrtFull : ColHrtEmpty;
+        var r = Rect("Img", p); Place(r, anchor, pos, size); var i = r.gameObject.AddComponent<Image>(); i.sprite = s;
+        if (s != null && s.border != Vector4.zero) { i.type = Image.Type.Sliced; i.pixelsPerUnitMultiplier = 1; }
+        return i;
     }
-
-    /// <summary>モードボタンのハイライトを現在の設定に合わせる</summary>
-    public void RefreshModeButtons()
+    Text Label(Transform p, string s, int size, Color c, float line, TextAnchor a = TextAnchor.MiddleCenter)
     {
-        if (modeNormalImg == null || modeHardImg == null) return;
-        bool normal = GameManager.Instance?.isEasyMode ?? true;
-
-        ApplyModeButtonState(modeNormalBtn, modeNormalImg, modeNormalTxt, normal);
-        ApplyModeButtonState(modeHardBtn,   modeHardImg,   modeHardTxt,   !normal);
-
-        // HUDバッジ更新
-        if (modeBadgeText != null)
-            modeBadgeText.text = normal ? "NORMAL" : "HARD";
-    }
-
-    void ApplyModeButtonState(Button btn, Image img, Text txt, bool selected)
-    {
-        Color bg = selected ? ColModeOn : ColModeOff;
-        Color tc = selected ? ColTextLight
-                            : new Color(ColTextDark.r, ColTextDark.g, ColTextDark.b, 0.45f);
-        img.color = bg;
-        txt.color = tc;
-        // ColorBlock も更新（ホバー時に Unity が normalColor で上書きするのを防ぐ）
-        var cb = btn.colors;
-        cb.normalColor      = bg;
-        cb.highlightedColor = Color.Lerp(bg, Color.white, 0.15f);
-        cb.selectedColor    = bg;
-        btn.colors = cb;
-    }
-
-    // ===== Canvas =====
-
-    void BuildCanvas()
-    {
-        var go = new GameObject("UICanvas");
-        go.transform.SetParent(transform);
-        canvas = go.AddComponent<Canvas>();
-        canvas.renderMode   = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 10;
-
-        var scaler = go.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode        = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(390, 844);
-        scaler.screenMatchMode    = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-        // 高さ基準でスケール: iPad・大画面でも縦方向が844px分必ず確保される
-        // (幅基準だとiPadで高さが562px相当になりUIが詰まる)
-        scaler.matchWidthOrHeight = 1f;
-
-        go.AddComponent<GraphicRaycaster>();
-    }
-
-    // ===== Title Panel =====
-
-    void BuildTitlePanel()
-    {
-        titlePanel = MakePanel("TitlePanel", canvas.transform, ColBg);
-        Stretch(titlePanel.GetComponent<RectTransform>());
-
-        // ─ 上部（デコ・タイトル・サブ・説明）─
-        // 各要素をピクセル単位で下から積み上げ設計（844px基準）
-        // Deco center=523px→0.620, Title 440-495px, Subtitle 402-430px, Desc 338-390px
-
-        // ─── 豆腐ブロックアイコン ───
-        var deco = MakeRect("Deco", titlePanel.transform);
-        AP(deco, new Vector2(0.5f, 0.780f));
-        deco.sizeDelta = new Vector2(132, 86);
-        // 外枠（豆腐の淡いクリーム縁）
-        deco.gameObject.AddComponent<Image>().color = new Color(0.83f, 0.80f, 0.72f, 1f);
-        Shadow(deco.gameObject, new Color(0.12f, 0.08f, 0.04f, 0.40f), new Vector2(3, -5));
-
-        // 本体（豆腐の白い面）
-        var tofuFace = MakeRect("TFace", deco);
-        tofuFace.anchorMin = new Vector2(0.03f, 0.05f);
-        tofuFace.anchorMax = new Vector2(0.97f, 0.95f);
-        tofuFace.offsetMin = tofuFace.offsetMax = Vector2.zero;
-        tofuFace.anchoredPosition = Vector2.zero;
-        tofuFace.gameObject.AddComponent<Image>().color = new Color(0.98f, 0.97f, 0.94f, 1f);
-
-        // 上面ハイライト（光が当たった感）
-        var topHL = MakeRect("THL", tofuFace);
-        AR(topHL, new Vector2(0f, 0.55f), new Vector2(1f, 1f));
-        topHL.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.45f);
-
-        // 横の切り目（断面ライン）
-        var cutLine = MakeRect("Cut", tofuFace);
-        AR(cutLine, new Vector2(0.05f, 0.525f), new Vector2(0.95f, 0.540f));
-        cutLine.gameObject.AddComponent<Image>().color = new Color(0.70f, 0.67f, 0.60f, 0.50f);
-
-        // 「豆腐」文字（下半分、茶色で控えめに）
-        var decoT = MakeText("DT", tofuFace, "豆腐", 30,
-            new Color(0.55f, 0.42f, 0.25f, 0.75f), TextAnchor.MiddleCenter, true);
-        AR(decoT.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(1f, 0.52f));
-
-        var tT = MakeText("Title", titlePanel.transform, "おとうふつみつみ",
-            44, ColTextDark, TextAnchor.MiddleCenter, true);
-        AR(tT.GetComponent<RectTransform>(), new Vector2(0.05f, 0.626f), new Vector2(0.95f, 0.692f));
-        Shadow(tT.gameObject);
-
-        var tS = MakeText("Sub", titlePanel.transform, "おとうふつみつみゲーム",
-            16, ColTextMid, TextAnchor.MiddleCenter);
-        AR(tS.GetComponent<RectTransform>(), new Vector2(0.05f, 0.581f), new Vector2(0.95f, 0.615f));
-
-        var tD = MakeText("Desc", titlePanel.transform,
-            "画面をタップして豆腐を積もう！\nどこまで積み上げられるかな？",
-            14, new Color(0.48f, 0.40f, 0.34f, 1f), TextAnchor.MiddleCenter);
-        AR(tD.GetComponent<RectTransform>(), new Vector2(0.05f, 0.506f), new Vector2(0.95f, 0.567f));
-
-        // ─── 中部（モード・あそぶ）───
-        BuildModeSelector(titlePanel.transform);
-
-        var playBtn = MakeButton("Play", titlePanel.transform,
-            "あ そ ぶ", 24, ColAccent, ColAccentDk, ColTextLight,
-            new Vector2(0.5f, 0.337f), new Vector2(170, 52));
-        Shadow(playBtn.gameObject, new Color(0.4f, 0.05f, 0f, 0.45f), new Vector2(0, -4));
-        playBtn.onClick.AddListener(() => GameManager.Instance?.StartGame());
-
-        // ─── ベストスコア：スタミナカード上に 66px 余白を取って配置 ───
-        int bsc = PlayerPrefs.GetInt("BestScore", 0);
-        var tB = MakeText("Best", titlePanel.transform, "ベストスコア  " + bsc + " 個",
-            15, ColTextMid, TextAnchor.MiddleCenter);
-        AR(tB.GetComponent<RectTransform>(), new Vector2(0.1f, 0.254f), new Vector2(0.9f, 0.283f));
-        titleBestText = tB.GetComponent<Text>();
-
-        // スタミナカード
-        BuildStaminaCard(titlePanel.transform);
-
-        titlePanel.SetActive(false);
-    }
-
-    void BuildModeSelector(Transform parent)
-    {
-        // ラベル
-        // モードラベル: center=309px→0.366 / モードボタン: center=262px→0.310
-        var lbl = MakeText("ModeLbl", parent, "モードを選択", 13, ColTextMid, TextAnchor.MiddleCenter);
-        AR(lbl.GetComponent<RectTransform>(), new Vector2(0.1f, 0.456f), new Vector2(0.9f, 0.487f));
-
-        modeNormalBtn = MakeButton("ModeNormal", parent,
-            "ノーマル", 17, ColModeOn, ColAccentDk, ColTextLight,
-            new Vector2(0.30f, 0.415f), new Vector2(120, 44));
-        modeNormalImg = modeNormalBtn.GetComponent<Image>();
-        modeNormalTxt = modeNormalBtn.GetComponentInChildren<Text>();
-        modeNormalBtn.onClick.AddListener(() => GameManager.Instance?.SetMode(true));
-
-        modeHardBtn = MakeButton("ModeHard", parent,
-            "ハード", 17, ColModeOff, ColAccentDk, ColTextDark,
-            new Vector2(0.70f, 0.415f), new Vector2(120, 44));
-        modeHardImg = modeHardBtn.GetComponent<Image>();
-        modeHardTxt = modeHardBtn.GetComponentInChildren<Text>();
-        modeHardBtn.onClick.AddListener(() => GameManager.Instance?.SetMode(false));
-
-        RefreshModeButtons();
-    }
-
-    void BuildStaminaCard(Transform parent)
-    {
-        var card = MakeRect("StCard", parent);
-        AP(card, new Vector2(0.5f, 0f));
-        card.pivot           = new Vector2(0.5f, 0f);
-        card.sizeDelta       = new Vector2(340, 138);
-        card.anchoredPosition = new Vector2(0, 52);
-
-        // 外枠（温かみベージュ）
-        var border = card.gameObject.AddComponent<Image>();
-        border.color = ColStBorder;
-        Shadow(card.gameObject, new Color(0, 0, 0, 0.18f), new Vector2(0, -3));
-
-        // 内側（クリーム）
-        var inner = MakeRect("Inner", card);
-        inner.anchorMin = new Vector2(0.01f, 0.05f);
-        inner.anchorMax = new Vector2(0.99f, 0.95f);
-        inner.offsetMin = inner.offsetMax = Vector2.zero;
-        inner.anchoredPosition = Vector2.zero;
-        inner.gameObject.AddComponent<Image>().color = ColStCard;
-
-        // ラベル行（上部）
-        var stLbl = MakeText("SL", inner, "STAMINA", 11, ColTimer, TextAnchor.UpperLeft, true);
-        var slRt  = stLbl.GetComponent<RectTransform>();
-        slRt.anchorMin = new Vector2(0f,    0.78f);
-        slRt.anchorMax = new Vector2(0.55f, 1f);
-        slRt.offsetMin = new Vector2(10, 0);
-        slRt.offsetMax = new Vector2(0, -4);
-        slRt.anchoredPosition = Vector2.zero;
-
-        int cur = StaminaManager.Instance?.Current ?? StaminaManager.MaxStamina;
-        staminaCountText = MakeText("SC", inner, cur + " / " + StaminaManager.MaxStamina,
-            12, ColTimer, TextAnchor.UpperRight, true).GetComponent<Text>();
-        var scRt = staminaCountText.GetComponent<RectTransform>();
-        scRt.anchorMin = new Vector2(0.55f, 0.78f);
-        scRt.anchorMax = new Vector2(1f, 1f);
-        scRt.offsetMin = new Vector2(0, 0);
-        scRt.offsetMax = new Vector2(-10, -4);
-        scRt.anchoredPosition = Vector2.zero;
-
-        // ハート ×5（中上段）
-        heartTexts = new Text[StaminaManager.MaxStamina];
-        float iW = 38f, gap = 7f;
-        float total = iW * StaminaManager.MaxStamina + gap * (StaminaManager.MaxStamina - 1);
-        float sx    = -total / 2f + iW / 2f;
-        for (int i = 0; i < StaminaManager.MaxStamina; i++)
-        {
-            var hRt = MakeRect("H" + i, inner);
-            hRt.anchorMin = hRt.anchorMax = new Vector2(0.5f, 0.62f);
-            hRt.sizeDelta        = new Vector2(iW, iW);
-            hRt.anchoredPosition = new Vector2(sx + i * (iW + gap), 0);
-
-            bool filled = i < cur;
-            var ht = MakeText("HT", hRt, "♥", 30,
-                filled ? ColHrtFull : ColHrtEmpty, TextAnchor.MiddleCenter, true);
-            Stretch(ht.GetComponent<RectTransform>());
-            if (filled) Shadow(ht.gameObject, new Color(0.7f, 0f, 0.1f, 0.3f), new Vector2(0, -1));
-            heartTexts[i] = ht.GetComponent<Text>();
-        }
-
-        // タイマー（中段・ハートの下・広告ボタンの上）
-        staminaTimerText = MakeText("Timer", inner, "", 13, ColTimer, TextAnchor.MiddleCenter)
-            .GetComponent<Text>();
-        var tRt = staminaTimerText.GetComponent<RectTransform>();
-        tRt.anchorMin = new Vector2(0f, 0.34f);
-        tRt.anchorMax = new Vector2(1f, 0.56f);
-        tRt.offsetMin = new Vector2(8, 0);
-        tRt.offsetMax = new Vector2(-8, 0);
-        tRt.anchoredPosition = Vector2.zero;
-
-        // 広告ボタン（下段）
-        var adBtn = MakeButton("Ad", inner, "▶  広告を見てフル回復", 13,
-            ColAdBtn, ColAdBtnDk, new Color(0.15f, 0.10f, 0.04f, 1f),
-            new Vector2(0.5f, 0f), new Vector2(222, 30));
-        var adRt = adBtn.GetComponent<RectTransform>();
-        adRt.anchorMin = adRt.anchorMax = new Vector2(0.5f, 0f);
-        adRt.pivot           = new Vector2(0.5f, 0f);
-        adRt.sizeDelta       = new Vector2(222, 30);
-        adRt.anchoredPosition = new Vector2(0, 5);
-        adBtn.onClick.AddListener(() =>
-        {
-            adBtn.interactable = false;
-            AdManager.Instance?.ShowStaminaAd(adShown =>
-            {
-                adBtn.interactable = true;
-                StaminaManager.Instance?.RecoverFull();
-                UpdateStamina();
-                if (!adShown)
-                    ShowToast("広告が現在利用できません。\nスタミナを全回復しました！");
-            });
-        });
-    }
-
-    // ===== HUD Panel =====
-
-    void BuildHUDPanel()
-    {
-        hudPanel = MakePanel("HUDPanel", canvas.transform, Color.clear);
-        Stretch(hudPanel.GetComponent<RectTransform>());
-
-        // スコアカード（上中央）
-        var sc = MakeRect("SC", hudPanel.transform);
-        AP(sc, new Vector2(0.5f, 1f));
-        sc.pivot           = new Vector2(0.5f, 1f);
-        sc.sizeDelta       = new Vector2(195, 86);
-        sc.anchoredPosition = new Vector2(0, -SafeTop() - 90);
-        sc.gameObject.AddComponent<Image>().color = new Color(1f, 0.98f, 0.94f, 0.97f);
-        Shadow(sc.gameObject, new Color(0, 0, 0, 0.18f));
-
-        var lbl = MakeText("L", sc, "積み上げた豆腐", 13, ColTextMid, TextAnchor.UpperCenter);
-        AR(lbl.GetComponent<RectTransform>(), new Vector2(0f, 0.5f), new Vector2(1f, 1f));
-        lbl.GetComponent<RectTransform>().offsetMin = new Vector2(6, 4);
-        lbl.GetComponent<RectTransform>().offsetMax = new Vector2(-6, -4);
-
-        var val = MakeText("V", sc, "0", 36, ColAccent, TextAnchor.LowerCenter, true);
-        AR(val.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(1f, 0.54f));
-        val.GetComponent<RectTransform>().offsetMin = new Vector2(6, 4);
-        val.GetComponent<RectTransform>().offsetMax = new Vector2(-6, -4);
-        scoreValueText = val.GetComponent<Text>();
-
-        // モードバッジ（左上）
-        var badge = MakeRect("Badge", hudPanel.transform);
-        AP(badge, new Vector2(0f, 1f));
-        badge.pivot           = new Vector2(0f, 1f);
-        badge.sizeDelta       = new Vector2(78, 34);
-        badge.anchoredPosition = new Vector2(12, -SafeTop() - 90);
-        badge.gameObject.AddComponent<Image>().color = new Color(0.18f, 0.14f, 0.11f, 0.82f);
-
-        bool normal = GameManager.Instance?.isEasyMode ?? true;
-        modeBadgeText = MakeText("BT", badge, normal ? "NORMAL" : "HARD",
-            13, ColTextLight, TextAnchor.MiddleCenter, true).GetComponent<Text>();
-        Stretch(modeBadgeText.GetComponent<RectTransform>());
-
-        // ホームボタン（右上）
-        var homeBtn = MakeButton("Home", hudPanel.transform, "HOME", 12,
-            new Color(0.18f, 0.14f, 0.11f, 0.75f), new Color(0.08f, 0.06f, 0.04f, 0.9f), ColTextLight,
-            new Vector2(1f, 1f), new Vector2(66, 34));
-        var homeRt = homeBtn.GetComponent<RectTransform>();
-        homeRt.anchorMin = homeRt.anchorMax = new Vector2(1f, 1f);
-        homeRt.pivot     = new Vector2(1f, 1f);
-        homeRt.sizeDelta = new Vector2(66, 34);
-        homeRt.anchoredPosition = new Vector2(-12, -SafeTop() - 90);
-        homeBtn.onClick.AddListener(() => GameManager.Instance?.ReturnToTitle());
-
-        hudPanel.SetActive(false);
-    }
-
-    // ===== GameOver Panel =====
-
-    void BuildGameOverPanel()
-    {
-        gameOverPanel = MakePanel("GOPanel", canvas.transform, Color.clear);
-        Stretch(gameOverPanel.GetComponent<RectTransform>());
-
-        // オーバーレイ
-        var ov = MakeRect("OV", gameOverPanel.transform);
-        Stretch(ov);
-        ov.gameObject.AddComponent<Image>().color = ColOverlay;
-
-        // カード
-        var card = MakeRect("Card", gameOverPanel.transform);
-        AP(card, new Vector2(0.5f, 0.5f));
-        card.sizeDelta = new Vector2(315, 470);
-        card.gameObject.AddComponent<Image>().color = ColCard;
-        Shadow(card.gameObject, new Color(0, 0, 0, 0.35f), new Vector2(0, -8));
-
-        // タイトル
-        var gt = MakeText("GT", card, "ゲームオーバー", 32, ColAccent, TextAnchor.MiddleCenter, true);
-        AR(gt.GetComponent<RectTransform>(), new Vector2(0.04f, 0.83f), new Vector2(0.96f, 0.97f));
-        Shadow(gt.gameObject, new Color(0.4f, 0.05f, 0f, 0.35f), new Vector2(1, -1));
-
-        // 区切り線
-        var line = MakeRect("Line", card);
-        AR(line, new Vector2(0.08f, 0.81f), new Vector2(0.92f, 0.814f));
-        line.gameObject.AddComponent<Image>().color = ColCardBorder;
-
-        // スコアラベル
-        var sl = MakeText("SL", card, "今回のスコア", 15, ColTextMid, TextAnchor.MiddleCenter);
-        AR(sl.GetComponent<RectTransform>(), new Vector2(0.04f, 0.70f), new Vector2(0.96f, 0.79f));
-
-        // スコア値
-        var sv = MakeText("SV", card, "0 個", 44, ColTextDark, TextAnchor.MiddleCenter, true);
-        goScoreText = sv.GetComponent<Text>();
-        AR(sv.GetComponent<RectTransform>(), new Vector2(0.04f, 0.56f), new Vector2(0.96f, 0.71f));
-
-        // ベスト
-        var bv = MakeText("BV", card, "ベスト  0 個", 19, ColGold, TextAnchor.MiddleCenter, true);
-        goBestText = bv.GetComponent<Text>();
-        AR(bv.GetComponent<RectTransform>(), new Vector2(0.04f, 0.47f), new Vector2(0.96f, 0.57f));
-
-        // 広告を見て続きから（ゴールドボタン）
-        goAdBtn = MakeButton("AdContinue", card, "▶  広告を見て続きから", 16,
-            ColAdBtn, ColAdBtnDk, new Color(0.10f, 0.07f, 0.02f, 1f),
-            new Vector2(0.5f, 0.365f), new Vector2(242, 46));
-        Shadow(goAdBtn.gameObject, new Color(0.3f, 0.15f, 0f, 0.35f), new Vector2(0, -2));
-        goAdBtn.onClick.AddListener(() =>
-        {
-            // 二重押し防止
-            goAdBtn.interactable = false;
-            AdManager.Instance?.ShowRevengeAd(adShown =>
-            {
-                goAdBtn.interactable = true;
-                if (!adShown)
-                    ShowToast("広告が現在利用できません。\n無料で続きからプレイします！");
-                GameManager.Instance?.ContinueGame(); // continueCount++ & 落下豆腐削除 & 再開
-            });
-        });
-
-        // もう一回
-        var retry = MakeButton("Retry", card, "もう一回", 26,
-            ColAccent, ColAccentDk, ColTextLight, new Vector2(0.5f, 0.21f), new Vector2(210, 58));
-        Shadow(retry.gameObject, new Color(0.4f, 0.05f, 0f, 0.4f), new Vector2(0, -3));
-        goRetryBtn  = retry;
-        goRetryText = retry.GetComponentInChildren<Text>();
-        goRetryImg  = retry.GetComponent<Image>();
-        retry.onClick.AddListener(() => GameManager.Instance?.QuickRestart());
-
-        // タイトルへ
-        var toTitle = MakeButton("ToT", card, "タイトルへ", 16,
-            new Color(0.82f, 0.76f, 0.68f, 1f), new Color(0.65f, 0.58f, 0.50f, 1f), ColTextDark,
-            new Vector2(0.5f, 0.042f), new Vector2(152, 42));
-        toTitle.onClick.AddListener(() => GameManager.Instance?.ReturnToTitle());
-
-        gameOverPanel.SetActive(false);
-    }
-
-    // ===== Toast =====
-
-    /// <summary>画面中央下部に一時メッセージを表示する（広告なし通知など）</summary>
-    public void ShowToast(string message, float duration = 2.8f)
-    {
-        if (canvas == null) return;
-
-        var go = new GameObject("Toast");
-        go.transform.SetParent(canvas.transform, false);
-        go.transform.SetAsLastSibling(); // 最前面に表示
-
-        var rt = go.AddComponent<RectTransform>();
-        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.18f);
-        rt.pivot     = new Vector2(0.5f, 0.5f);
-        rt.sizeDelta = new Vector2(310, 64);
-        rt.anchoredPosition = Vector2.zero;
-
-        var bg = go.AddComponent<Image>();
-        bg.color = new Color(0.10f, 0.08f, 0.06f, 0.88f);
-
-        var txt = MakeText("TT", go.transform, message, 14, Color.white, TextAnchor.MiddleCenter);
-        txt.horizontalOverflow = HorizontalWrapMode.Wrap;
-        Stretch(txt.GetComponent<RectTransform>());
-        txt.GetComponent<RectTransform>().offsetMin = new Vector2(10, 6);
-        txt.GetComponent<RectTransform>().offsetMax = new Vector2(-10, -6);
-
-        Destroy(go, duration);
-    }
-
-    // ===== Helpers =====
-
-    float SafeTop()
-    {
-#if UNITY_IOS
-        // Screen.safeArea は物理ピクセル単位。Canvas reference (390×844) に変換する。
-        // MatchWidthOrHeight=0 (width only) なので scaleFactor = Screen.width / 390
-        float px = Mathf.Max(0f, Screen.height - Screen.safeArea.height - Screen.safeArea.y);
-        float scaleFactor = Mathf.Max(1f, Screen.width / 390f);
-        return px / scaleFactor;
-#else
-        return 0f;
-#endif
-    }
-
-    GameObject MakePanel(string name, Transform parent, Color color)
-    {
-        var go = new GameObject(name);
-        go.transform.SetParent(parent, false);
-        go.AddComponent<Image>().color = color;
-        return go;
-    }
-
-    RectTransform MakeRect(string name, Transform parent)
-    {
-        var go = new GameObject(name);
-        go.transform.SetParent(parent, false);
-        return go.AddComponent<RectTransform>();
-    }
-
-    Text MakeText(string name, Transform parent, string content,
-                  int size, Color color, TextAnchor anchor, bool bold = false)
-    {
-        var go = new GameObject(name);
-        go.transform.SetParent(parent, false);
-        go.AddComponent<RectTransform>();
-        var t = go.AddComponent<Text>();
-        t.text               = content;
-        t.fontSize           = size;
-        t.color              = color;
-        t.alignment          = anchor;
-        t.fontStyle          = bold ? FontStyle.Bold : FontStyle.Normal;
-        t.font               = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        t.horizontalOverflow = HorizontalWrapMode.Overflow;
-        t.verticalOverflow   = VerticalWrapMode.Overflow;
+        var r = Rect("Text", p); var t = r.gameObject.AddComponent<Text>(); t.font = font; t.text = s; t.fontSize = size; t.color = c; t.alignment = a; t.raycastTarget = false;
+        t.horizontalOverflow = HorizontalWrapMode.Overflow; t.verticalOverflow = VerticalWrapMode.Overflow;
+        if (line > 0) { var o = r.gameObject.AddComponent<Fuchi>(); o.width = line * .62f; }
         return t;
     }
-
-    Button MakeButton(string name, Transform parent, string label, int size,
-                      Color bg, Color pressed, Color textCol, Vector2 anchor, Vector2 sz)
+    Button Btn(Transform p, string s, int size, Color c, Vector2 anchor, Vector2 pos, Vector2 sz, Action act)
     {
-        var go = new GameObject(name);
-        go.transform.SetParent(parent, false);
-        var rt = go.AddComponent<RectTransform>();
-        rt.anchorMin = rt.anchorMax = anchor;
-        rt.sizeDelta = sz;
-        rt.anchoredPosition = Vector2.zero;
-
-        var img = go.AddComponent<Image>();
-        img.color = bg;
-
-        var btn = go.AddComponent<Button>();
-        var cb  = btn.colors;
-        cb.normalColor      = bg;
-        cb.highlightedColor = Color.Lerp(bg, Color.white, 0.15f);
-        cb.pressedColor     = pressed;
-        cb.selectedColor    = bg;
-        btn.colors          = cb;
-        btn.targetGraphic   = img;
-
-        var t = MakeText(name + "T", go.transform, label, size, textCol, TextAnchor.MiddleCenter, true);
-        Stretch(t.GetComponent<RectTransform>());
-        return btn;
+        var i = Img(p, ToonArt.Button(c), anchor, pos, sz); var b = i.gameObject.AddComponent<Button>(); b.targetGraphic = i;
+        var cb = b.colors; cb.pressedColor = new Color(.8f, .8f, .8f); cb.fadeDuration = .05f; b.colors = cb;
+        var nav = b.navigation; nav.mode = Navigation.Mode.None; b.navigation = nav;
+        if (s != null) { bool light = c == Cream; var t = Label(i.transform, s, size, light ? ToonArt.Ink : Color.white, light ? 0 : 3); Full(t.rectTransform); t.rectTransform.offsetMin = new Vector2(0, 5); }
+        b.onClick.AddListener(() => { StartCoroutine(Punch(i.rectTransform, -.08f)); act(); });
+        return b;
     }
+}
 
-    void Shadow(GameObject go, Color? col = null, Vector2? offset = null)
+/// <summary>押した瞬間に落とす（ボタンの上は反応しない）</summary>
+public class TapArea : MonoBehaviour, IPointerDownHandler
+{
+    public void OnPointerDown(PointerEventData e) { GameManager.Instance?.spawner.Release(); }
+}
+
+public class Bob : MonoBehaviour
+{
+    public float delay, scale;
+    RectTransform r; Vector2 p; bool init;
+    void Update()
     {
-        var sh = go.AddComponent<Shadow>();
-        sh.effectColor    = col    ?? new Color(0f, 0f, 0f, 0.22f);
-        sh.effectDistance = offset ?? new Vector2(2f, -2f);
+        if (!init) { init = true; r = (RectTransform)transform; p = r.anchoredPosition; }
+        float t = Time.unscaledTime * 3f - delay * 5;
+        if (scale > 0) r.localScale = Vector3.one * (1 + Mathf.Sin(t) * scale);
+        else r.anchoredPosition = p + new Vector2(0, Mathf.Max(0, Mathf.Sin(t)) * 8);
     }
+}
 
-    void Stretch(RectTransform rt)
+/// <summary>文字の濃いふち（12方向に重ねる）</summary>
+public class Fuchi : BaseMeshEffect
+{
+    public float width = 3;
+    static readonly List<UIVertex> src = new List<UIVertex>(), dst = new List<UIVertex>();
+    public override void ModifyMesh(VertexHelper vh)
     {
-        rt.anchorMin = Vector2.zero;
-        rt.anchorMax = Vector2.one;
-        rt.offsetMin = rt.offsetMax = Vector2.zero;
-        rt.anchoredPosition = Vector2.zero;
-    }
-
-    // アンカーポイント（sizeDelta で大きさを決める）
-    void AP(RectTransform rt, Vector2 point)
-    {
-        rt.anchorMin = rt.anchorMax = point;
-        rt.pivot     = new Vector2(0.5f, 0.5f);
-        rt.offsetMin = rt.offsetMax = Vector2.zero;
-        rt.anchoredPosition = Vector2.zero;
-    }
-
-    // アンカー範囲（子が親に対して割合で伸縮）
-    void AR(RectTransform rt, Vector2 min, Vector2 max)
-    {
-        rt.anchorMin = min;
-        rt.anchorMax = max;
-        rt.pivot     = new Vector2(0.5f, 0.5f);
-        rt.offsetMin = rt.offsetMax = Vector2.zero;
-        rt.anchoredPosition = Vector2.zero;
+        if (!IsActive()) return;
+        src.Clear(); dst.Clear(); vh.GetUIVertexStream(src);
+        for (int k = 0; k < 13; k++)
+        {
+            float a = k * Mathf.PI / 6; var o = k == 12 ? new Vector3(0, -width * 1.7f) : new Vector3(Mathf.Cos(a), Mathf.Sin(a)) * width;
+            foreach (var v0 in src) { var v = v0; v.position += o; v.color = new Color32(74, 38, 26, v0.color.a); dst.Add(v); }
+        }
+        dst.AddRange(src); vh.Clear(); vh.AddUIVertexTriangleStream(dst);
     }
 }

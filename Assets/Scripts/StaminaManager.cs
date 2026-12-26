@@ -51,6 +51,7 @@ public class StaminaManager : MonoBehaviour
     /// <summary>スタミナを1消費。消費できれば true を返す。</summary>
     public bool UseStamina()
     {
+        if (Store.NoAds) return true; // 広告を消した人は減らない
         if (currentStamina <= 0) return false;
 
         bool wasFull = IsFull;
