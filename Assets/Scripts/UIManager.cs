@@ -30,6 +30,7 @@ public partial class UIManager : MonoBehaviour
         Build(); ListenStore();
     }
 
+    public void Rebuild() => Build();
     void Build()
     {
         if (canvas != null) { canvas.gameObject.SetActive(false); Destroy(canvas.gameObject); }
@@ -43,7 +44,7 @@ public partial class UIManager : MonoBehaviour
         tap.gameObject.AddComponent<TapArea>();
         fx = Rect("Fx", go.transform); Full(fx);
         root = Rect("Safe", go.transform); Full(root);
-        BuildHud(); BuildTitle(); BuildOver(); BuildPause(); BuildShop(); BuildStamina(); BuildVersus(); BuildStore();
+        BuildHud(); BuildTitle(); BuildOver(); BuildPause(); BuildShop(); BuildStamina(); BuildVersus(); BuildStore(); BuildPrivacy();
         Fit(); UpdateUI();
     }
     void Fit()
@@ -125,8 +126,8 @@ public partial class UIManager : MonoBehaviour
         Img(c, ToonArt.Icon(), new Vector2(.5f, 1), new Vector2(0, 6), new Vector2(122, 78));
         oNew = Label(c, "", 21, Red, 0); Place(oNew.rectTransform, new Vector2(.5f, 1), new Vector2(0, -66), new Vector2(300, 30));
         oScore = Label(c, "", 60, C(0xFF7A2E), 5); Place(oScore.rectTransform, new Vector2(.5f, 1), new Vector2(0, -122), new Vector2(300, 64));
-        oAd = Btn(c, Ad("つづきから", "Continue"), 18, Yellow, new Vector2(.5f, 0), new Vector2(0, 278), new Vector2(276, 60), () => AdManager.Instance.Show(AdSpot.Continue, G.ContinueGame));
-        oCoinAd = Btn(c, "", 18, Green, new Vector2(.5f, 0), new Vector2(0, 208), new Vector2(276, 60), () => AdManager.Instance.Show(AdSpot.Coin, () => { G.CoinBonus(); SoundKit.Play(Sfx.Fanfare); CoinFly(oCoin.transform.position); oCoin.text = "+" + G.CoinsGot; }));
+        oAd = Btn(c, Ad("つづきから", "Continue"), 18, Yellow, new Vector2(.5f, 0), new Vector2(0, 278), new Vector2(276, 60), () => AdManager.Instance.Show(AdSpot.Continue, "continue", G.ContinueGame));
+        oCoinAd = Btn(c, "", 18, Green, new Vector2(.5f, 0), new Vector2(0, 208), new Vector2(276, 60), () => AdManager.Instance.Show(AdSpot.Coin, "result_coin", () => { G.CoinBonus(); SoundKit.Play(Sfx.Fanfare); CoinFly(oCoin.transform.position); oCoin.text = "+" + G.CoinsGot; }));
         var ci = Img(c, ToonArt.Coin(), new Vector2(.5f, 1), new Vector2(-34, -180), new Vector2(34, 34)); ci.raycastTarget = false;
         oCoin = Label(c, "", 24, ToonArt.Ink, 0, TextAnchor.MiddleLeft); Place(oCoin.rectTransform, new Vector2(.5f, 1), new Vector2(38, -180), new Vector2(100, 36));
         var r = Btn(c, Lang.T("もう一回", "RETRY"), 25, Orange, new Vector2(.5f, 0), new Vector2(0, 134), new Vector2(276, 74), () => { if (!Store.NoAds && StaminaManager.Instance.Current <= 0) NeedStamina(); else AdManager.Instance.Between(G.StartGame); });
@@ -154,7 +155,7 @@ public partial class UIManager : MonoBehaviour
         var n = Label(c, Lang.T("1回あそぶのに 1つ使います", "Each game uses one bean"), 15, ToonArt.Ink, 0); Place(n.rectTransform, new Vector2(.5f, 1), new Vector2(0, -82), new Vector2(300, 28));
         staAd = Btn(c, Ad("満タンに", "Refill all"), 18, Yellow, new Vector2(.5f, 0), new Vector2(0, 130), new Vector2(272, 66), () =>
         {
-            AdManager.Instance.Show(AdSpot.Stamina, () => { StaminaManager.Instance.RecoverFull(); stamina.SetActive(false); SoundKit.Play(Sfx.Fanfare); });
+            AdManager.Instance.Show(AdSpot.Stamina, "beans", () => { StaminaManager.Instance.RecoverFull(); stamina.SetActive(false); SoundKit.Play(Sfx.Fanfare); });
         });
         Btn(c, Lang.T("とじる", "Close"), 17, Gray, new Vector2(.5f, 0), new Vector2(0, 58), new Vector2(170, 54), () => { SoundKit.Play(Sfx.Tap); stamina.SetActive(false); });
     }
@@ -172,6 +173,7 @@ public partial class UIManager : MonoBehaviour
         if (title == null || G == null) return;
         title.SetActive(G.State == GameState.Title); hud.SetActive(G.State == GameState.Playing); over.SetActive(G.State == GameState.GameOver && !G.InVersus);
         pause.SetActive(G.Paused); shop.SetActive(false); storeP.SetActive(false); daily.SetActive(G.State == GameState.Title && G.BestScore > 0 && Wallet.DailyReady); shopDot.SetActive(Wallet.CanBuyAny); stamina.SetActive(false);
+        priv.SetActive(false); ask.SetActive(G.State == GameState.Title && !daily.activeSelf && Stat.ShouldAsk);
         SoundLabel(); UpdateStamina(); RefreshVersus();
         if (G.State == GameState.Title)
         {

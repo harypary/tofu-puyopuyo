@@ -29,7 +29,7 @@ public class Tofu : MonoBehaviour
             var rb = t.rb = go.AddComponent<Rigidbody>();
             rb.isKinematic = true; rb.mass = 1;
             rb.interpolation = RigidbodyInterpolation.Interpolate;   // 動きをなめらかに
-            rb.maxDepenetrationVelocity = 1.5f;                      // めりこみで弾け飛ばない
+            rb.maxDepenetrationVelocity = GameConfig.PushOut;
             rb.angularDamping = GameConfig.AirSpinDamping;
         }
         t.Push(); return t;

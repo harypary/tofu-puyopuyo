@@ -29,7 +29,7 @@ public class SoundKit : MonoBehaviour
         for (int i = 0; i < d.Length; i++) { clips[i] = AudioClip.Create("s" + i, d[i].Length, 1, SR, false); clips[i].SetData(d[i], 0); }
         bgm.clip = clips[d.Length - 1]; bgm.Play();
     }
-    public static void Toggle() { On = !On; PlayerPrefs.SetInt("Sound", On ? 1 : 0); PlayerPrefs.Save(); AudioListener.volume = On ? 1 : 0; }
+    public static void Toggle() { On = !On; PlayerPrefs.SetInt("Sound", On ? 1 : 0); PlayerPrefs.Save(); AudioListener.volume = On ? 1 : 0; Stat.Set("sound", On ? "on" : "off"); }
 
     static readonly int[] Penta = { 0, 2, 4, 7, 9 };
     public static void Play(Sfx s)

@@ -1,0 +1,30 @@
+Tofu Stack is a one-tap balance game. Soft tofu blocks drift above a tower and drop when the player taps. If one block falls off the board, the game ends. Version 1.1 adds friend matches on one shared tower, seven scenes, coins and in-app purchases.
+
+1. SCREEN RECORDING
+Not attached. We will gladly send one from a real device if you need it.
+
+2. PURPOSE AND AUDIENCE
+A casual game for a general audience. It is not made for children and is not in the Kids Category.
+
+3. HOW TO USE THE MAIN FEATURES
+No login, account or special hardware is needed.
+- Solo: tap "PLAY", then tap anywhere to drop the tofu.
+- Friend match: tap "VS FRIEND". "Create room" shows a room code. A second device enters it and taps "Join". There is no chat, no user names and no matching with strangers.
+- Scenes: tap "Scenes" at the bottom right of the title.
+- Language: the button at the top left of the title switches between English and Japanese.
+
+IN-APP PURCHASES (new in 1.1)
+On the title screen, tap the coin counter with the green "+" at the top center. The Store opens with all five products: Starter Pack, Remove Ads, 600 Coins, 2000 Coins, 4500 Coins. "Restore" is at the bottom of the same panel. There are no random items.
+
+ADS AND TRACKING
+Google AdMob rewarded ads (only when the player taps a button that mentions an ad) and occasional full-screen ads when leaving the result screen. Full-screen ads start after five results, at most once every three results and 90 seconds apart, and never appear in friend matches. TestFlight builds show Google test ads. The App Tracking Transparency prompt appears at first launch, after the consent form where one is required. The game plays the same whatever the answer.
+Store > "Privacy" has the privacy policy, the play data setting, and the ad consent options where consent is required.
+
+4. EXTERNAL SERVICES
+Google AdMob and Google UMP (ads, consent), Unity Analytics (only for players who agree in the game), Unity Relay and Unity Authentication (anonymous sign-in for friend matches), Apple In-App Purchase through Unity IAP. No AI service is used.
+
+5. REGIONAL DIFFERENCES
+The game is the same everywhere. Only the ad consent form (for example in Europe) and the store currency differ.
+
+6. REGULATED INDUSTRY AND THIRD-PARTY MATERIAL
+Not a regulated industry. Art, sound and code are our own. The font is Mochiy Pop One under the SIL Open Font License.

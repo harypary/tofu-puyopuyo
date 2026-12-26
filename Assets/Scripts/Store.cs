@@ -20,15 +20,15 @@ public class Store : MonoBehaviour
     // 値段は App Store Connect と必ずそろえる
     public static readonly Goods[] All =
     {
-        new Goods { id="starter", ja="スタートパック", en="Starter Pack", noteJa="限定の背景「お月見」\nコイン1000枚", noteEn="Moon Night scene (exclusive)\n+ 1000 coins", yen="¥480", usd="$2.99", coins=1000, keep=true },
+        new Goods { id="starter", ja="スタートパック", en="Starter Pack", noteJa="限定の背景「お月見」\nコイン1000枚", noteEn="Exclusive Moon Night\n+ 1000 coins", yen="¥480", usd="$2.99", coins=1000, keep=true },
         new Goods { id="noads", ja="広告を消す", en="Remove Ads", noteJa="ごほうびも広告なし\nまめも減らない", noteEn="Rewards without ads\nUnlimited beans", yen="¥800", usd="$4.99", keep=true },
         new Goods { id="coins1", ja="コイン600枚", en="600 Coins", yen="¥300", usd="$1.99", coins=600 },
         new Goods { id="coins2", ja="コイン2000枚", en="2000 Coins", yen="¥800", usd="$4.99", coins=2000 },
         new Goods { id="coins3", ja="コイン4500枚", en="4500 Coins", yen="¥1,500", usd="$9.99", coins=4500 },
     };
     public static Goods Find(string s) => All.FirstOrDefault(g => g.id == s || g.Sku == s);
-    static bool? jp;
-    public static bool Japan { get { if (jp == null) try { jp = System.Globalization.RegionInfo.CurrentRegion.TwoLetterISORegionName == "JP"; } catch { jp = false; } return jp.Value; } }
+    /// <summary>届くまでの仮の値段を円で出すか（App Store の国。ゲームの言語では決めない）</summary>
+    public static bool Japan => Phone.InJapan;
 
     static string K(string s) => GameManager.Prefix + s;
     public static bool Owns(string id) => PlayerPrefs.GetInt(K("Own_" + id), 0) == 1;
@@ -53,7 +53,7 @@ public class Store : MonoBehaviour
         }
         PlayerPrefs.Save(); return true;
     }
-    void Deliver(IEnumerable<Goods> l, string tx, bool old) { foreach (var g in l) if (Give(g, tx, old)) Came?.Invoke(g); }
+    void Deliver(IEnumerable<Goods> l, string tx, bool old) { foreach (var g in l) if (Give(g, tx, old)) { Stat.Shop(g.id, old ? "restore" : "ok"); Came?.Invoke(g); } }
 
     // ── 品の情報はそろうまで取り直す。押した時にまだ無ければ、少し待ってそのまま買う画面へ ──
     readonly HashSet<string> known = new HashSet<string>(); bool asking, busy; float askedAt, askNext, busyAt, wantAt; int misses; Goods want;
@@ -81,7 +81,7 @@ public class Store : MonoBehaviour
         if (known.Contains(g.id)) { Go(g); return; }
         want = g; wantAt = Now; askNext = 0; Told?.Invoke(Say.Looking);
     }
-    void Go(Goods g) { busy = true; busyAt = Now; Open(g); }
+    void Go(Goods g) { Stat.Shop(g.id, "tap"); busy = true; busyAt = Now; Open(g); }
 
 #if UNITY_IOS && !UNITY_EDITOR
     StoreController shop; bool up;
@@ -101,7 +101,7 @@ public class Store : MonoBehaviour
         shop.OnPurchasesFetched += o => { foreach (var c in o.ConfirmedOrders) Deliver(In(c), c.Info?.TransactionID, true); foreach (var w in o.PendingOrders) Receive(w); };
         shop.OnPurchasePending += Receive;
         shop.OnPurchaseDeferred += _ => { busy = false; Told?.Invoke(Say.Pending); };
-        shop.OnPurchaseFailed += f => { busy = false; if (f.FailureReason == PurchaseFailureReason.DuplicateTransaction) shop.FetchPurchases(); else if (f.FailureReason != PurchaseFailureReason.UserCancelled) Told?.Invoke(Say.Failed); };
+        shop.OnPurchaseFailed += f => { busy = false; Stat.Shop(In(f).FirstOrDefault()?.id ?? "", f.FailureReason == PurchaseFailureReason.UserCancelled ? "cancel" : "fail"); if (f.FailureReason == PurchaseFailureReason.DuplicateTransaction) shop.FetchPurchases(); else if (f.FailureReason != PurchaseFailureReason.UserCancelled) Told?.Invoke(Say.Failed); };
     }
     async void Ask()
     {

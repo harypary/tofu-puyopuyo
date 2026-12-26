@@ -6,7 +6,9 @@ public partial class UIManager
 {
     GameObject room, menuBox, waitBox, readyBox, noticeBox, turnMine, turnYours;
     Text roomTitle, roomInfo, codeText, readyInfo, noticeText, turnT, countText; InputField codeIn;
-    Button readyB, copyB;
+    Button readyB, copyB, shareB;
+    const string AppUrl = "https://apps.apple.com/app/id6760341433";
+    static string Invite(string code) => Lang.T("おとうふつみつみで対戦しよう！\n合言葉：", "Let's play Tofu Stack together!\nRoom code: ") + code + "\n" + AppUrl;
     Versus V => Versus.Instance;
 
     void BuildVersus()
@@ -28,7 +30,8 @@ public partial class UIManager
 
         waitBox = Box(c);
         codeText = Label(waitBox.transform, "", 46, C(0x3568C8), 0); Place(codeText.rectTransform, new Vector2(.5f, 0), new Vector2(0, 270), new Vector2(320, 60));
-        copyB = Btn(waitBox.transform, Lang.T("合言葉をコピー", "Copy code"), 18, Blue, new Vector2(.5f, 0), new Vector2(0, 190), new Vector2(230, 60), () => { SoundKit.Play(Sfx.Tap); GUIUtility.systemCopyBuffer = V.Line != null ? V.Line.Code : ""; copyB.GetComponentInChildren<Text>().text = Lang.T("コピーした", "Copied"); });
+        shareB = Btn(waitBox.transform, Lang.T("友達に送る", "Send to friend"), 20, Orange, new Vector2(.5f, 0), new Vector2(0, 196), new Vector2(250, 64), () => { SoundKit.Play(Sfx.Tap); if (V.Line != null) Phone.Share(Invite(V.Line.Code)); });
+        copyB = Btn(waitBox.transform, Lang.T("合言葉をコピー", "Copy code"), 16, Blue, new Vector2(.5f, 0), new Vector2(0, 124), new Vector2(210, 54), () => { SoundKit.Play(Sfx.Tap); GUIUtility.systemCopyBuffer = V.Line != null ? V.Line.Code : ""; copyB.GetComponentInChildren<Text>().text = Lang.T("コピーした", "Copied"); });
 
         readyBox = Box(c);
         readyInfo = Label(readyBox.transform, "", 18, ToonArt.Ink, 0); Place(readyInfo.rectTransform, new Vector2(.5f, 0), new Vector2(0, 250), new Vector2(300, 60));
@@ -51,7 +54,7 @@ public partial class UIManager
     }
     static GameObject Box(Transform p) { var r = Rect("Box", p); Full(r); return r.gameObject; }
 
-    public void OpenRoom() { SoundKit.Play(Sfx.Tap); V.Leave(); codeIn.text = ""; room.SetActive(true); }
+    public void OpenRoom() { SoundKit.Play(Sfx.Tap); V.Leave(); codeIn.text = ""; room.SetActive(true); Stat.Screen("versus"); }
     void RefreshVersus()
     {
         if (room == null) return;
@@ -91,7 +94,7 @@ public partial class UIManager
             bool h = l.Host && l.Code != "";
             roomTitle.text = l.Host ? Lang.T("合言葉", "Room code") : Lang.T("入っています…", "Joining…");
             roomInfo.text = h ? Lang.T("友達に送って、この画面のまま待とう", "Send it to your friend and wait here") : Lang.T("つないでいます…", "Connecting…");
-            codeText.text = l.Host ? l.Code : ""; copyB.gameObject.SetActive(h);
+            codeText.text = l.Host ? l.Code : ""; copyB.gameObject.SetActive(h); shareB.gameObject.SetActive(h);
             if (!h) copyB.GetComponentInChildren<Text>().text = Lang.T("合言葉をコピー", "Copy code");
         }
         else

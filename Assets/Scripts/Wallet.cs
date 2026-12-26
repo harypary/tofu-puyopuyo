@@ -13,7 +13,7 @@ public static class Wallet
     public static bool Buy(int i)
     {
         int p = Backdrop.Themes[i].price; if (Has(i) || Backdrop.Themes[i].pack || Coins < p) return false;
-        PlayerPrefs.SetInt(K("Coins"), Coins - p); PlayerPrefs.SetInt(K("Bg" + i), 1); Select(i); return true;
+        PlayerPrefs.SetInt(K("Coins"), Coins - p); PlayerPrefs.SetInt(K("Bg" + i), 1); Select(i); Stat.Buy(Backdrop.Themes[i].en, p); return true;
     }
     // ── 広告で1回だけためせる背景 ──
     static int trial = -1; static bool trialOn;

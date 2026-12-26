@@ -22,7 +22,7 @@ public class Spawner : MonoBehaviour
     {
         Clear();
         offX = (float)rng.NextDouble() * 100; offZ = (float)rng.NextDouble() * 100; t = 0;
-        Current = Tofu.Create(At()); Current.Jiggle(2.5f);
+        Current = Tofu.Create(At()); Current.Jiggle(2.5f); Stat.Shown();
     }
     public void Clear()
     {
@@ -60,7 +60,7 @@ public class Spawner : MonoBehaviour
     public void Release()
     {
         if (!Ready || G.State != GameState.Playing || G.Paused) return;
-        var f = Current; Current = null; follow = f;
+        var f = Current; Current = null; follow = f; if (!G.InVersus) Stat.Dropped();
         Vector3 axis = new Vector3((float)rng.NextDouble() - .5f, (float)rng.NextDouble() - .5f, (float)rng.NextDouble() - .5f).normalized;
         f.Drop(G.Hard && !G.InVersus, axis * GameConfig.HardTorque);
         SoundKit.Play(Sfx.Drop); G.OnReleased(f);

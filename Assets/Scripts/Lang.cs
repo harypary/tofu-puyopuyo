@@ -1,4 +1,3 @@
-using System.Globalization;
 using UnityEngine;
 
 public static class Lang
@@ -12,16 +11,13 @@ public static class Lang
             return now == 0;
         }
     }
-    static int Guess()
-    {
-        if (Application.systemLanguage == SystemLanguage.Japanese) return 0;
-        try { return RegionInfo.CurrentRegion.TwoLetterISORegionName == "JP" ? 0 : 1; } catch { return 1; }
-    }
+    /// <summary>はじめての言語は App Store の国で決める（あとは題名のボタンで変えられる）</summary>
+    static int Guess() => Phone.InJapan ? 0 : 1;
     public static void Force(bool ja) { now = ja ? 0 : 1; }
     public static void Toggle()
     {
         now = Japanese ? 1 : 0;
-        PlayerPrefs.SetInt("Lang", now); PlayerPrefs.Save();
+        PlayerPrefs.SetInt("Lang", now); PlayerPrefs.Save(); Stat.Set("lang", now == 0 ? "ja" : "en");
     }
     public static string T(string ja, string en) => Japanese ? ja : en;
 }

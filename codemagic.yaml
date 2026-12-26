@@ -1,6 +1,6 @@
 workflows:
   unity-ios:
-    name: Unity iOS Build
+    name: Tofu Stack iOS Build
     max_build_duration: 120
     instance_type: mac_mini_m2
 
@@ -12,32 +12,42 @@ workflows:
     environment:
       groups:
         - unity_credentials
-        - ios_credentials
+        - ios_credentials   # このアプリ（おとうふつみつみ）の証明書と Provisioning Profile
         - app_store_connect
       vars:
-        UNITY_VERSION: "6000.3.10f1"
-        UNITY_CHANGESET: "e35f0c77bd8e"
-        BUNDLE_ID: "com.harypary.tofupuyopuyo"
-        XCODE_SCHEME: "Unity-iPhone"
+        UNITY_VERSION:  "6000.3.27f2"         # 2026-11 のセキュリティ修正（eMudhra・Brotli）入りの版
+        UNITY_CHANGESET: "22188f149405"       # Unity Hub で確認
+        BUNDLE_ID:       "com.harypary.tofupuyopuyo"
+        XCODE_SCHEME:    "Unity-iPhone"
+        TEAM_ID:         "47BSX989JQ"
+        APP_VERSION:     "1.1"               # 更新のたびに上げる
+        BUILD_NUMBER_BASE: "100"            # 1.0 の最後のビルドは 52。それより必ず大きくする
 
     scripts:
       - name: Install Unity Editor
         script: |
           UNITY_BIN=$(find /Applications -name "Unity" -type f 2>/dev/null | head -1)
+          # キャッシュの Unity が別の版なら消して入れ直す（版を上げたのに古い Unity でビルドしないように）
+          HAVE=$(defaults read /Applications/Unity/Unity.app/Contents/Info CFBundleVersion 2>/dev/null || echo none)
+          echo "Cached Unity: $HAVE / wanted: $UNITY_VERSION"
+          if [ -n "$UNITY_BIN" ] && [ "$HAVE" != "$UNITY_VERSION" ]; then
+            echo "Removing cached Unity $HAVE"
+            sudo rm -rf /Applications/Unity
+            UNITY_BIN=""
+          fi
           if [ -n "$UNITY_BIN" ]; then
             echo "Unity already installed (cached): $UNITY_BIN"
           else
             echo "Downloading Unity $UNITY_VERSION..."
-            curl -L "https://download.unity3d.com/download_unity/$UNITY_CHANGESET/MacEditorInstaller/Unity.pkg" \
+            curl -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 500000 --speed-time 60 "https://download.unity3d.com/download_unity/$UNITY_CHANGESET/MacEditorInstaller/Unity.pkg" \
               -o /tmp/Unity.pkg
             sudo installer -package /tmp/Unity.pkg -target /
             echo "Downloading iOS Support..."
-            curl -L "https://download.unity3d.com/download_unity/$UNITY_CHANGESET/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-$UNITY_VERSION.pkg" \
+            curl -L --fail --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 500000 --speed-time 60 "https://download.unity3d.com/download_unity/$UNITY_CHANGESET/MacEditorTargetInstaller/UnitySetup-iOS-Support-for-Editor-$UNITY_VERSION.pkg" \
               -o /tmp/iOSSupport.pkg
             sudo installer -package /tmp/iOSSupport.pkg -target /
             UNITY_BIN=$(find /Applications -name "Unity" -type f 2>/dev/null | head -1)
-            echo "Unity found at: $UNITY_BIN"
-            test -n "$UNITY_BIN" && echo "Unity installed OK" || (echo "Unity NOT found" && exit 1)
+            test -n "$UNITY_BIN" && echo "Unity installed OK" || { echo "Unity NOT found"; exit 1; }
           fi
 
       - name: Activate Unity License
@@ -49,6 +59,11 @@ workflows:
             --username "$UNITY_USERNAME" \
             --password "$UNITY_PASSWORD" \
             2>&1 | tee /tmp/unity_ulc.log
+          # 認証に失敗しても止まらずに進むと、後ろの「xcodeproj が無い」で失敗して原因が分かりにくい
+          if [ "${PIPESTATUS[0]}" -ne 0 ] || grep -qiE "error occur|Invalid Credential|Unauthorized" /tmp/unity_ulc.log; then
+            echo "ERROR: Unity のライセンス認証に失敗しました。UNITY_USERNAME / UNITY_PASSWORD を確認してください。"
+            exit 1
+          fi
 
       - name: Build Unity iOS project
         script: |
@@ -62,30 +77,71 @@ workflows:
             -executeMethod BuildScript.BuildIOS
           cat /tmp/unity_build.log || true
           PBXPROJ="$CM_BUILD_DIR/Builds/iOS/Unity-iPhone.xcodeproj/project.pbxproj"
-          test -f "$PBXPROJ" || (echo "xcodeproj not found" && exit 1)
+          grep "TOFU_LACK" /tmp/unity_build.log && { echo "ERROR: ビルド前チェックで止まりました（AdMob / Analytics の ID・iOS の部品）"; exit 1; }
+          grep -q "TOFU_IOS_OK" /tmp/unity_build.log || { echo "ERROR: Unity の iOS 書き出しが成功していません"; exit 1; }
+          grep -q "NSUserTrackingUsageDescription" "$CM_BUILD_DIR/Builds/iOS/Info.plist" || { echo "ERROR: Info.plist に ATT の文がない"; exit 1; }
+          test -f "$PBXPROJ" || { echo "xcodeproj not found"; exit 1; }
           echo "xcodeproj generated OK"
+          # 広告 SDK の Unity 部品（無いと Build IPA で _GADU… symbol not found）
+          grep -q "unity-plugin-library" "$PBXPROJ" || { echo "ERROR: unity-plugin-library.xcframework が xcodeproj にない"; exit 1; }
+          grep -q "GADApplicationIdentifier" "$CM_BUILD_DIR/Builds/iOS/Info.plist" || { echo "ERROR: Info.plist に AdMob のアプリ ID がない"; exit 1; }
 
-          # Inject 1024x1024 App Store icon into Xcode asset catalog
+          # App Store アイコン(1024x1024) を Xcode asset catalog に注入
           ICON_SRC="$CM_BUILD_DIR/Assets/AppIcon.png"
           APPICONSET=$(find "$CM_BUILD_DIR/Builds/iOS" -name "AppIcon.appiconset" -type d 2>/dev/null | head -1)
           echo "AppIcon.appiconset: $APPICONSET"
           if [ -n "$APPICONSET" ] && [ -f "$ICON_SRC" ]; then
             cp "$ICON_SRC" "$APPICONSET/Icon-1024.png"
-            python3 -c "import json,os,sys; p=sys.argv[1]+'/Contents.json'; d=json.load(open(p)); imgs=[i for i in d['images'] if i.get('idiom')!='ios-marketing']; imgs.append({'filename':'Icon-1024.png','idiom':'ios-marketing','scale':'1x','size':'1024x1024'}); d['images']=imgs; json.dump(d,open(p,'w'),indent=2); print('icon injected')" "$APPICONSET"
+            python3 -c "
+          import json, os, sys
+          p = sys.argv[1] + '/Contents.json'
+          d = json.load(open(p))
+          imgs = [i for i in d['images'] if i.get('idiom') != 'ios-marketing']
+          imgs.append({'filename':'Icon-1024.png','idiom':'ios-marketing','scale':'1x','size':'1024x1024'})
+          d['images'] = imgs
+          json.dump(d, open(p,'w'), indent=2)
+          print('icon injected')
+          " "$APPICONSET"
           else
-            echo "WARNING: AppIcon.appiconset or AppIcon.png not found, skipping icon injection"
+            echo "WARNING: AppIcon.appiconset or Icon.png not found, skipping"
           fi
 
       - name: Install CocoaPods dependencies
         script: |
           cd "$CM_BUILD_DIR/Builds/iOS"
-          # Disable signing for all Pod targets via post_install hook (before pod install)
-          printf '\npost_install do |installer|\n  installer.pods_project.targets.each do |target|\n    target.build_configurations.each do |config|\n      config.build_settings["CODE_SIGNING_ALLOWED"] = "NO"\n    end\n  end\nend\n' >> Podfile
-          echo "post_install hook added to Podfile"
-          pod install --no-repo-update
+          # このプロジェクトには CocoaPods 依存が無く、Unity は Podfile を生成しない。
+          # 空ファイルに post_install だけ追記すると pod install が失敗するため、
+          # Podfile が無い場合は Pods を使わず .xcodeproj を直接ビルドする。
+          if [ ! -f Podfile ]; then
+            echo "Unity generated no Podfile; building the xcodeproj directly."
+            exit 0
+          fi
+
+          # Google Mobile Ads（広告 SDK）と同意画面の SDK を CocoaPods で入れる。
+          # 旧来の GitHub の Specs リポジトリが source にあると、数 GB を丸ごと
+          # クローンしてビルド時間の上限を超えかねないので外し、CDN だけを使う。
+          sed -i '' '/github.com\/CocoaPods\/Specs/d' Podfile
+          grep -q "cdn.cocoapods.org" Podfile || sed -i '' "1s|^|source 'https://cdn.cocoapods.org/'\n|" Podfile
+
+          # Pod 署名競合を防ぐ post_install フック（Unity 側が付けていない場合だけ足す）
+          if ! grep -q "post_install" Podfile; then
+            printf '\npost_install do |installer|\n  installer.pods_project.targets.each do |target|\n    target.build_configurations.each do |config|\n      config.build_settings["CODE_SIGNING_ALLOWED"] = "NO"\n    end\n  end\nend\n' >> Podfile
+            echo "post_install hook added to Podfile"
+          fi
+          echo "=== Podfile ==="
+          cat Podfile
+          # CDN の索引の更新は軽いので毎回行う（キャッシュが古いと新しい SDK が見つからない）
+          pod install --repo-update
           echo "Pods installed"
-          ls -la
-          test -d "$CM_BUILD_DIR/Builds/iOS/Unity-iPhone.xcworkspace" || (echo "ERROR: xcworkspace not created by pod install" && exit 1)
+          # Xcode 27 は対応OSの下限が 15.0 から。Pods が古い下限（12.0 など）のままだと Archive で止まるので、15.0 にそろえる
+          PODS_PBX="$CM_BUILD_DIR/Builds/iOS/Pods/Pods.xcodeproj/project.pbxproj"
+          if [ -f "$PODS_PBX" ]; then
+            sed -i '' -E 's/IPHONEOS_DEPLOYMENT_TARGET = ([0-9]|1[0-4])(\.[0-9]+)*;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' "$PODS_PBX"
+            echo "Pods deployment targets:"; grep -o "IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*" "$PODS_PBX" | sort | uniq -c
+          else
+            echo "ERROR: Pods project not found: $PODS_PBX"; exit 1
+          fi
+          test -d "$CM_BUILD_DIR/Builds/iOS/Unity-iPhone.xcworkspace" || { echo "ERROR: xcworkspace not created"; exit 1; }
           echo "xcworkspace OK"
 
       - name: Set up code signing
@@ -93,20 +149,16 @@ workflows:
           echo "$CM_CERTIFICATE" | base64 -d > /tmp/cert.p12
           echo "$CM_PROVISIONING_PROFILE" | base64 -d > /tmp/profile.mobileprovision
 
-          # Extract and install provisioning profile
           PROFILE_UUID=$(security cms -D -i /tmp/profile.mobileprovision | plutil -extract UUID raw -)
           echo "Profile UUID: $PROFILE_UUID"
           echo "$PROFILE_UUID" > /tmp/profile_uuid.txt
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
           cp /tmp/profile.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/$PROFILE_UUID.mobileprovision
 
-          # Import certificate via Codemagic keychain tool
           keychain initialize || true
           keychain add-certificates \
             --certificate /tmp/cert.p12 \
             --certificate-password "$CM_CERTIFICATE_PASSWORD" || true
-
-          # Import certificate directly to login keychain as fallback
           security import /tmp/cert.p12 \
             -k ~/Library/Keychains/login.keychain-db \
             -P "$CM_CERTIFICATE_PASSWORD" \
@@ -117,56 +169,35 @@ workflows:
             -S apple-tool:,apple:,codesign: \
             -s -k "" \
             ~/Library/Keychains/login.keychain-db 2>/dev/null || true
-
-          # Ensure login keychain is in the search list
           security list-keychains -d user -s \
             ~/Library/Keychains/login.keychain-db \
             $(security list-keychains -d user | tr -d '"' | tr '\n' ' ') || true
 
-          # Verify certificate
-          echo "--- Available signing identities ---"
           security find-identity -v -p codesigning
           if ! security find-identity -v -p codesigning | grep -q "Apple Distribution\|iPhone Distribution"; then
-            echo "ERROR: Certificate import failed — no valid signing identities"
+            echo "ERROR: Certificate import failed"
             exit 1
           fi
           echo "Certificate verified OK"
 
-          # Patch pbxproj signing settings
           IOS_DIR="$CM_BUILD_DIR/Builds/iOS"
           PBXPROJ="$IOS_DIR/Unity-iPhone.xcodeproj/project.pbxproj"
 
-          # CODE_SIGN_IDENTITY: force Apple Distribution
           perl -i -pe 's/CODE_SIGN_IDENTITY(\[.*?\])? = "[^"]+"/CODE_SIGN_IDENTITY = "Apple Distribution"/g' "$PBXPROJ"
           perl -i -pe 's/"CODE_SIGN_IDENTITY(\[.*?\])?" = "[^"]+"/CODE_SIGN_IDENTITY = "Apple Distribution"/g' "$PBXPROJ"
-
-          # CODE_SIGN_STYLE: force Manual (handles Automatic and "Automatic")
           perl -i -pe 's/CODE_SIGN_STYLE = "?Automatic"?;/CODE_SIGN_STYLE = Manual;/g' "$PBXPROJ"
-
-          # DEVELOPMENT_TEAM: set for all targets
-          perl -i -pe 's/DEVELOPMENT_TEAM = [^;]*;/DEVELOPMENT_TEAM = 47BSX989JQ;/g' "$PBXPROJ"
-
-          # PROVISIONING_PROFILE_SPECIFIER: delete all existing lines to avoid duplicates
+          perl -i -pe "s/DEVELOPMENT_TEAM = [^;]*;/DEVELOPMENT_TEAM = $TEAM_ID;/g" "$PBXPROJ"
           perl -i -ne 'print unless /PROVISIONING_PROFILE_SPECIFIER/' "$PBXPROJ"
 
-          # Show PRODUCT_BUNDLE_IDENTIFIER format for diagnosis
-          echo "--- PRODUCT_BUNDLE_IDENTIFIER lines ---"
-          grep "PRODUCT_BUNDLE_IDENTIFIER" "$PBXPROJ" | head -5
-
-          # Insert PROVISIONING_PROFILE_SPECIFIER only for the main app (matched by bundle ID)
           PROFILE_UUID_CURR=$(cat /tmp/profile_uuid.txt)
-          echo "Inserting PROVISIONING_PROFILE_SPECIFIER=$PROFILE_UUID_CURR for main app..."
-          perl -i -0pe "s/(PRODUCT_BUNDLE_IDENTIFIER = \"?com\\.harypary\\.tofupuyopuyo\"?;)/\$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = \"$PROFILE_UUID_CURR\";/g" "$PBXPROJ"
-
-          # Remove any CocoaPods xcconfig variable references that override the UUID
+          ESCAPED_BUNDLE=$(echo "$BUNDLE_ID" | sed 's/\./\\./g')
+          perl -i -0pe "s/(PRODUCT_BUNDLE_IDENTIFIER = \"?${ESCAPED_BUNDLE}\"?;)/\$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = \"$PROFILE_UUID_CURR\";/g" "$PBXPROJ"
           perl -i -ne 'print unless /PROVISIONING_PROFILE_SPECIFIER.*\$\(PROVISIONING_PROFILE_SPECIFIER/' "$PBXPROJ"
 
-          # Verify insertion succeeded
           SPECIFIER_COUNT=$(grep -c "PROVISIONING_PROFILE_SPECIFIER = \"$PROFILE_UUID_CURR\"" "$PBXPROJ" 2>/dev/null || echo 0)
           echo "PROVISIONING_PROFILE_SPECIFIER inserted $SPECIFIER_COUNT time(s)"
           if [ "$SPECIFIER_COUNT" = "0" ]; then
-            echo "ERROR: Failed to insert PROVISIONING_PROFILE_SPECIFIER — PRODUCT_BUNDLE_IDENTIFIER format mismatch"
-            echo "=== ALL PRODUCT_BUNDLE_IDENTIFIER lines ==="
+            echo "ERROR: Failed to insert PROVISIONING_PROFILE_SPECIFIER"
             grep "PRODUCT_BUNDLE_IDENTIFIER" "$PBXPROJ"
             exit 1
           fi
@@ -181,19 +212,26 @@ workflows:
           echo "--- PROVISIONING_PROFILE_SPECIFIER ---"
           grep "PROVISIONING_PROFILE_SPECIFIER" "$PBXPROJ"
 
-          # Show provisioning profile details
           echo "=== Provisioning profile info ==="
           security cms -D -i /tmp/profile.mobileprovision | plutil -extract Name raw - || true
           security cms -D -i /tmp/profile.mobileprovision | plutil -extract ExpirationDate raw - || true
           security cms -D -i /tmp/profile.mobileprovision | plutil -extract Entitlements.application-identifier raw - || true
 
-          # Generate export_options.plist
           PROFILE_UUID_VAL=$(cat /tmp/profile_uuid.txt)
           PLIST="$CM_BUILD_DIR/export_options.plist"
-          python3 -c "import plistlib,sys; d={'method':'app-store-connect','teamID':'47BSX989JQ','signingStyle':'manual','signingCertificate':'Apple Distribution','provisioningProfiles':{'com.harypary.tofupuyopuyo':sys.argv[1]}}; open(sys.argv[2],'wb').write(plistlib.dumps(d,fmt=plistlib.FMT_XML)); print('plist written')" "$PROFILE_UUID_VAL" "$PLIST"
-          echo "=== export_options.plist ==="
-          cat "$PLIST"
-          plutil -lint "$PLIST" && echo "export_options.plist OK" || (echo "export_options.plist INVALID" && exit 1)
+          python3 -c "
+          import plistlib, sys
+          d = {
+            'method': 'app-store-connect',
+            'teamID': sys.argv[3],
+            'signingStyle': 'manual',
+            'signingCertificate': 'Apple Distribution',
+            'provisioningProfiles': {sys.argv[2]: sys.argv[1]}
+          }
+          open(sys.argv[4], 'wb').write(plistlib.dumps(d, fmt=plistlib.FMT_XML))
+          print('plist written')
+          " "$PROFILE_UUID_VAL" "$BUNDLE_ID" "$TEAM_ID" "$PLIST"
+          plutil -lint "$PLIST" && echo "export_options.plist OK" || { echo "INVALID"; exit 1; }
 
       - name: Build IPA
         script: |
@@ -201,19 +239,20 @@ workflows:
           IOS_DIR="$CM_BUILD_DIR/Builds/iOS"
           ARCHIVE_PATH=/tmp/Unity-iPhone.xcarchive
           EXPORT_PATH=/tmp/ipa
-          echo "Building IPA with profile UUID: $PROFILE_UUID"
 
+          # Pod がある場合のみ xcworkspace が作られる。無ければ xcodeproj を使う。
           if [ -d "$IOS_DIR/Unity-iPhone.xcworkspace" ]; then
-            WORKSPACE_ARG="-workspace $IOS_DIR/Unity-iPhone.xcworkspace"
+            CONTAINER_FLAG="-workspace"
+            CONTAINER_PATH="$IOS_DIR/Unity-iPhone.xcworkspace"
           else
-            echo "ERROR: xcworkspace not found — CocoaPods may not have run correctly"
-            exit 1
+            CONTAINER_FLAG="-project"
+            CONTAINER_PATH="$IOS_DIR/Unity-iPhone.xcodeproj"
           fi
-          echo "Using: $WORKSPACE_ARG"
+          echo "Building with $CONTAINER_FLAG $CONTAINER_PATH"
+          test -e "$CONTAINER_PATH" || { echo "ERROR: $CONTAINER_PATH not found"; exit 1; }
 
-          # Archive
           xcodebuild \
-            $WORKSPACE_ARG \
+            "$CONTAINER_FLAG" "$CONTAINER_PATH" \
             -scheme "$XCODE_SCHEME" \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
@@ -222,35 +261,29 @@ workflows:
             archive \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="Apple Distribution" \
-            DEVELOPMENT_TEAM="47BSX989JQ" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
             OTHER_CODE_SIGN_FLAGS="--keychain $HOME/Library/Keychains/login.keychain-db" \
-            > /tmp/xcodebuild_archive.log 2>&1
-          ARCHIVE_EXIT=$?
+            > /tmp/xcodebuild_archive.log 2>&1 && ARCHIVE_EXIT=0 || ARCHIVE_EXIT=$?
           if [ $ARCHIVE_EXIT -ne 0 ]; then
             echo "=== Archive errors ==="
-            grep -E "error:|warning: .*requires|conflicting|does not support" /tmp/xcodebuild_archive.log || true
-            echo "=== Last 30 lines of archive log ==="
+            grep -E "error:|Undefined symbol|symbol\(s\) not found|warning: .*requires|conflicting|does not support" /tmp/xcodebuild_archive.log || true
+            echo "=== Last 30 lines ==="
             tail -30 /tmp/xcodebuild_archive.log
-            echo "Archive failed (exit $ARCHIVE_EXIT)"
             exit 1
           fi
           echo "Archive succeeded"
 
-          # Export IPA
           xcodebuild \
             -exportArchive \
             -archivePath "$ARCHIVE_PATH" \
             -exportPath "$EXPORT_PATH" \
             -exportOptionsPlist "$CM_BUILD_DIR/export_options.plist" \
-            > /tmp/xcodebuild_export.log 2>&1
-          EXPORT_EXIT=$?
+            > /tmp/xcodebuild_export.log 2>&1 && EXPORT_EXIT=0 || EXPORT_EXIT=$?
           if [ $EXPORT_EXIT -ne 0 ]; then
             echo "=== Export log ==="
             cat /tmp/xcodebuild_export.log
-            echo "Export failed (exit $EXPORT_EXIT)"
             exit 1
           fi
-
           echo "--- IPA files ---"
           ls -la "$EXPORT_PATH"
 
@@ -266,4 +299,6 @@ workflows:
         api_key: $APP_STORE_CONNECT_PRIVATE_KEY
         key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
         issuer_id: $APP_STORE_CONNECT_ISSUER_ID
-        submit_to_testflight: true
+        # 本番版を App Store Connect にアップロードするだけ（TestFlight の内部テストで使える。審査にはこのビルドを選んで出す）
+        # TestFlight から入れた版はテスト広告になる（Phone.cs の TestFlight 判定）。App Store から入れた版だけが本番の広告
+        submit_to_testflight: false

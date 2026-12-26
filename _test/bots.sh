@@ -1,6 +1,6 @@
 #!/bin/bash
 # ボットを同時に6本回して集計（約80秒）。使い方: bots.sh 新しい出力先
-EXE="/c/Users/haryp/game/3_build/Builds/Win/Tofu.exe"; OUT="${1:?出力先}"; mkdir -p "$OUT"; W=$(cygpath -m "$OUT"); i=0; pids=()
+EXE="${EXE:-/c/Users/haryp/game/3_build27/Builds/Win/Tofu.exe}"; OUT="${1:?出力先}"; mkdir -p "$OUT"; W=$(cygpath -m "$OUT"); i=0; pids=()
 for c in "rand" "low" "center" "rand -hard" "low -hard" "center -hard"; do
   set -- $c; i=$((i+1)); "$EXE" -batchmode -nographics -autotest "$W" -runs 60 -pick $1 $2 -seed $i -logFile "$W/bot$i.log" >/dev/null 2>&1 & pids+=($!)
 done

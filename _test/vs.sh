@@ -1,7 +1,7 @@
 #!/bin/bash
 # 対戦テストを同時に回す（約1分）: ふつう2試合・途中で切断・部屋なし。relay を付けると本物の Relay も通す
 # 使い方: vs.sh 新しい出力先 [relay]
-EXE="/c/Users/haryp/game/3_build/Builds/Win/Tofu.exe"; OUT="${1:?出力先}"
+EXE="/c/Users/haryp/game/3_build27/Builds/Win/Tofu.exe"; OUT="${1:?出力先}"
 [ -e "$OUT" ] && { echo "出力先は新しいフォルダにする: $OUT"; exit 1; }
 mkdir -p "$OUT"; pids=()
 W="-screen-fullscreen 0 -screen-width 360 -screen-height 780"

@@ -36,6 +36,7 @@ public class NetLine
     {
         try
         {
+#if UNITY_EDITOR || UNITY_STANDALONE_WIN
             if (LocalTest)
             {
                 var at = NetworkEndpoint.LoopbackIpv4.WithPort(TestPort);
@@ -43,6 +44,7 @@ public class NetLine
                 if (Host) Code = "TEST12";
                 return;
             }
+#endif
             if (Application.internetReachability == NetworkReachability.NotReachable) { Stop(Trouble.Offline); return; }
             if (UnityServices.State != ServicesInitializationState.Initialized)
             {

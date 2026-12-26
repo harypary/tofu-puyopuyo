@@ -26,7 +26,7 @@ public class GameEffect : MonoBehaviour
     static void Put(ParticleSystem p, Vector3 pos, Vector3 vel, Color c) { p.Emit(new ParticleSystem.EmitParams { position = pos, velocity = vel, startColor = c }, 1); }
 
     public void Snap(float camY) { y = targetY = camY; shake = 0; Place(); }
-    public void Follow(float camY) { targetY = Mathf.Max(targetY, camY); }
+    public void Follow(float camY) { targetY = camY; }
     public void Shake(float a) { shake = Mathf.Max(shake, a); }
     void LateUpdate()
     {

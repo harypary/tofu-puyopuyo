@@ -6,7 +6,7 @@ using UnityEngine.UI;
 /// <summary>おみせ（課金）・毎日のごほうび・お知らせの一言・ためしの広告。</summary>
 public partial class UIManager
 {
-    const string PolicyUrl = "https://harypary.github.io/tofu-puyopuyo/";
+    static string PolicyUrl => "https://harypary.github.io/tofu-puyopuyo/" + (Lang.Japanese ? "?ja" : "en.html") + "#privacy";
     GameObject storeP, daily, toast; Button[] buys; Text toastT; Coroutine toastRun;
 
     /// <summary>広告を消した人には「広告を見て」と書かない</summary>
@@ -29,7 +29,7 @@ public partial class UIManager
             var bt = buys[i].GetComponentInChildren<Text>(); bt.resizeTextForBestFit = true; bt.resizeTextMinSize = 9; bt.resizeTextMaxSize = 16; bt.horizontalOverflow = HorizontalWrapMode.Wrap; bt.rectTransform.offsetMin = new Vector2(8, 5); bt.rectTransform.offsetMax = new Vector2(-8, 0);
         }
         Btn(c, Lang.T("復元", "Restore"), 14, Blue, new Vector2(.5f, 0), new Vector2(-118, 46), new Vector2(102, 50), () => { SoundKit.Play(Sfx.Tap); Store.Instance.Restore(); });
-        Btn(c, Lang.T("プライバシー", "Privacy"), 13, Purple, new Vector2(.5f, 0), new Vector2(-4, 46), new Vector2(118, 50), () => { SoundKit.Play(Sfx.Tap); Application.OpenURL(PolicyUrl); });
+        Btn(c, Lang.T("プライバシー", "Privacy"), 13, Purple, new Vector2(.5f, 0), new Vector2(-4, 46), new Vector2(118, 50), () => { OpenPrivacy(); });
         Btn(c, Lang.T("とじる", "Close"), 14, Gray, new Vector2(.5f, 0), new Vector2(112, 46), new Vector2(106, 50), () => { SoundKit.Play(Sfx.Tap); Store.Instance.CancelWait(); storeP.SetActive(false); });
 
         // ── 毎日のごほうび ──
@@ -37,7 +37,7 @@ public partial class UIManager
         var k = Img(daily.transform, ToonArt.Panel(Cream), new Vector2(.5f, .5f), Vector2.zero, new Vector2(320, 340)).transform;
         var dt = Label(k, Lang.T("きょうのごほうび", "Daily gift"), 25, C(0xFF5A3C), 0); Place(dt.rectTransform, new Vector2(.5f, 1), new Vector2(0, -44), new Vector2(300, 40));
         var ci = Img(k, ToonArt.Coin(), new Vector2(.5f, 1), new Vector2(0, -114), new Vector2(76, 76)); ci.gameObject.AddComponent<Bob>().scale = .06f;
-        dailyAd = Btn(k, Ad("コイン+" + Wallet.Daily * 3, "+" + Wallet.Daily * 3 + " coins"), 18, Yellow, new Vector2(.5f, 0), new Vector2(0, 140), new Vector2(276, 66), () => AdManager.Instance.Show(AdSpot.Coin, () => TakeDaily(3)));
+        dailyAd = Btn(k, Ad("コイン+" + Wallet.Daily * 3, "+" + Wallet.Daily * 3 + " coins"), 18, Yellow, new Vector2(.5f, 0), new Vector2(0, 140), new Vector2(276, 66), () => AdManager.Instance.Show(AdSpot.Coin, "daily", () => TakeDaily(3)));
         dailyB = Btn(k, Lang.T("コイン+" + Wallet.Daily + " うけとる", "Take +" + Wallet.Daily), 16, Gray, new Vector2(.5f, 0), new Vector2(0, 62), new Vector2(220, 56), () => TakeDaily(1));
 
         toast = Img(canvas.transform, ToonArt.Panel(C(0xFFF7DE)), new Vector2(.5f, .5f), new Vector2(0, 0), new Vector2(330, 84)).gameObject; toast.GetComponent<Image>().raycastTarget = false;
@@ -48,7 +48,7 @@ public partial class UIManager
     void TakeDaily(int times)
     {
         if (!Wallet.DailyReady) { daily.SetActive(false); return; }
-        var from = dailyB.transform.position; Wallet.TakeDaily(times); daily.SetActive(false); SoundKit.Play(Sfx.Fanfare); CoinFly(from);
+        var from = dailyB.transform.position; Wallet.TakeDaily(times); daily.SetActive(false); ask.SetActive(G.State == GameState.Title && Stat.ShouldAsk); SoundKit.Play(Sfx.Fanfare); CoinFly(from);
     }
     void ListenStore()
     {
@@ -67,7 +67,7 @@ public partial class UIManager
                 : s == Store.Say.Failed ? Lang.T("買えませんでした", "Purchase failed") : s == Store.Say.Pending ? Lang.T("承認を待っています。\n承認されると届きます", "Waiting for approval.\nIt will arrive once approved.") : s == Store.Say.Restored ? Lang.T("復元しました", "Purchases restored") : Lang.T("復元できませんでした", "Could not restore"));
         };
     }
-    public void OpenStore() { SoundKit.Play(Sfx.Tap); storeP.SetActive(true); RefreshStore(); }
+    public void OpenStore() { SoundKit.Play(Sfx.Tap); storeP.SetActive(true); RefreshStore(); Stat.Screen("store"); }
     void RefreshStore()
     {
         if (buys == null || buys[0] == null) return;
