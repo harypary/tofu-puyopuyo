@@ -1,0 +1,78 @@
+# iPhone 版を GitHub の Mac で作り、App Store Connect（TestFlight）へ送る。手動でだけ動く。
+# 秘密の値は GitHub の Secrets にだけ置く。ここは公開リポジトリなので Mac は無料。
+# 記録と成果物はだれでも見られる → アプリ本体と全文の記録は残さない（artifact を足さない）。pull_request で動かさない。
+name: iOS build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios
+jobs:
+  check:   # 安い Linux で、秘密の値がそろっているかを先に見る
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      A: ${{ secrets.UNITY_USERNAME != '' }}
+      B: ${{ secrets.UNITY_PASSWORD != '' }}
+      C: ${{ secrets.CM_CERTIFICATE != '' }}
+      D: ${{ secrets.CM_CERTIFICATE_PASSWORD != '' }}
+      E: ${{ secrets.CM_PROVISIONING_PROFILE != '' }}
+      F: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY != '' }}
+      G: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER != '' }}
+      H: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID != '' }}
+    steps:
+      - run: |
+          echo "$A $B $C $D $E $F $G $H"
+          case "$A$B$C$D$E$F$G$H" in *false*) echo "::error::秘密の値が足りません。Secrets に登録してください"; exit 1;; esac
+  build:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      UNITY_VERSION: 6000.3.27f2
+      UNITY_CHANGESET: 22188f149405
+      BUNDLE_ID: com.harypary.tofupuyopuyo
+      TEAM_ID: 47BSX989JQ
+      APP_VERSION: "1.1"          # 更新のたびに上げる
+      BUILD_NUMBER: ${{ github.run_number }}
+      BUILD_NUMBER_BASE: "100"    # 1.0 の最後は 52。Codemagic でも作るなら片方をずらす
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 証明書とプロファイル
+        run: bash ci/ios.sh signing
+        env:
+          CM_CERTIFICATE: ${{ secrets.CM_CERTIFICATE }}
+          CM_CERTIFICATE_PASSWORD: ${{ secrets.CM_CERTIFICATE_PASSWORD }}
+          CM_PROVISIONING_PROFILE: ${{ secrets.CM_PROVISIONING_PROFILE }}
+      - name: アップロードの鍵を確かめる
+        run: bash ci/ios.sh key
+        env:
+          ASC_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      - name: Unity を入れる
+        run: bash ci/ios.sh unity
+      - name: Unity のライセンス
+        run: bash ci/ios.sh license
+        env:
+          UNITY_USERNAME: ${{ secrets.UNITY_USERNAME }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      - name: Unity から書き出す
+        run: bash ci/ios.sh export
+      - name: 広告の部品（CocoaPods）
+        run: bash ci/ios.sh pods
+      - name: アプリを作る
+        run: bash ci/ios.sh ipa
+      - name: App Store Connect へ送る
+        run: bash ci/ios.sh upload
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      - name: ライセンスを返す
+        if: always()
+        run: bash ci/ios.sh clean

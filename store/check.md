@@ -28,7 +28,7 @@ AdMob のアプリ ID・ATT の文（日英）・暗号なし・SKAdNetwork 50�
 ## 5. テストの結果（2026-12-27、最終版）
 - お店・コイン・課金・記録の質問・くずれた後の高さ：38項目を日英で全部 OK（`_test/shop.sh`）。
 - 対戦：同じ PC・本物の Relay とも、2人の画面の塔の差は最大11cm（ほとんどは 3cm 以内。番を渡す時に同じ形へそろう）。途中で切れた時・まちがった合言葉の案内も OK。
-- push：2026-12-26 に公開リポジトリへ（`9801f4a`）。サイトも新しくなった。
+- push：2026-12-26 に公開リポジトリへ（`9801f4a`）。最後の直し（`5b5307b`）も 2026-12-27 に push ずみ。
 - AdMob の欧州向け同意メッセージ：`Tofu Stack GDPR` を 2026-12-26 に公開（全部の国で「同意しない」あり、ポリシーは日本語ページ）。
 - 配信する国：2026-12-26 に中国本土だけ外した（174か国）。
 - 総レビュー（2026-12-27）：全コードを読み直した。「つづきから」の直後に、くずれ残りが遅れて落ちて終わる不具合を直した。自作ファイルの `.meta` を追加。直した版で全テストと iOS の書き出し（261226.1504）が合格。
@@ -41,11 +41,11 @@ AdMob のアプリ ID・ATT の文（日英）・暗号なし・SKAdNetwork 50�
 ## 6. ビルドの前に残っている物（コードの直しは無い）
 | 物 | だれが |
 |---|---|
-| 最後の直しの push（ビルドは公開リポジトリの中身で作る） | 許可 → Claude |
-| Codemagic の値3グループ（unity_credentials・ios_credentials・app_store_connect）が残っているか | ユーザーが画面で |
+| ビルドは GitHub Actions に変更（2027-01-01 ユーザーの指示。今の Codemagic には未登録）。`.github/workflows/ios.yml`・`ci/ios.sh` の push、配布用プロファイル作り（`new_app.py`） | 許可 → Claude |
+| 値8個を GitHub の Secrets へ（`game/3/set_secrets.ps1`） | ユーザー |
 
 ## 7. 2027年1月の手順
-1. Codemagic でこのアプリの `unity-ios`（main）を1回だけ動かす。番号は 101 以上になる。動いている間はコードを変えない。
+1. GitHub の Actions「iOS build」を main で1回だけ動かす。番号は 101 から。動いている間はコードを変えない。
 2. `python tools/asc_version.py build 番号`（App Store Connect の処理が終わって VALID になってから）。
 3. TestFlight で実機の確認（下の表）。
 4. App のプライバシー申告を公開：`tools/asc_privacy.js`（今は「データを収集しない」。このままだと出せない）。許可 → Claude。
